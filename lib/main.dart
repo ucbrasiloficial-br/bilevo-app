@@ -631,15 +631,15 @@ class _ProfilePageState extends State<ProfilePage> {
           icon: const Icon(Icons.login_rounded), label: const Text('Entrar ou criar conta'),
           style: FilledButton.styleFrom(backgroundColor: electric, minimumSize: const Size.fromHeight(50)))
       else ...[
-        if (role == 'admin')
-          ListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-            leading: const Icon(Icons.admin_panel_settings_outlined, color: Color(0xFF80B7FF)),
-            title: const Text('Painel administrativo', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-            subtitle: const Text('Revisar eventos e importações', style: TextStyle(color: muted, fontSize: 11)),
-            trailing: const Icon(Icons.chevron_right_rounded, color: muted),
-            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AdminPanelPage())),
-          ),
+        ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+          leading: const Icon(Icons.admin_panel_settings_outlined, color: Color(0xFF80B7FF)),
+          title: const Text('Painel administrativo', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+          subtitle: Text(role == 'admin' ? 'Acesso de administrador ativo' : 'Verificar permissões administrativas',
+            style: const TextStyle(color: muted, fontSize: 11)),
+          trailing: const Icon(Icons.chevron_right_rounded, color: muted),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AdminPanelPage())),
+        ),
         ListTile(
           contentPadding: const EdgeInsets.symmetric(horizontal: 4),
           leading: const Icon(Icons.logout_rounded, color: Color(0xFF80B7FF)),
@@ -784,6 +784,9 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
   bool authorized = false;
   String? errorMessage;
   List<Map<String, dynamic>> pendingEvents = [];
+  int pendingOrganizers = 0;
+  int publishedEvents = 0;
+  int enabledSources = 0;
   final Set<String> processing = {};
 
   @override
@@ -805,7 +808,13 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
             .select('id, provider, name, description, source_url, city, state_code, starts_at, review_status, imported_at')
             .eq('review_status', 'pending').order('imported_at', ascending: false);
           pendingEvents = List<Map<String, dynamic>>.from(rows);
-        } else { pendingEvents = []; }
+          final organizerRows = await client.from('organizers').select('id').eq('verification_status', 'pending');
+          pendingOrganizers = organizerRows.length;
+          final publishedRows = await client.from('events').select('id').eq('status', 'published');
+          publishedEvents = publishedRows.length;
+          final sourceRows = await client.from('event_sources').select('id').eq('enabled', true);
+          enabledSources = sourceRows.length;
+        } else { pendingEvents = []; pendingOrganizers = 0; publishedEvents = 0; enabledSources = 0; }
       }
     } catch (error) { errorMessage = error.toString(); }
     finally { if (mounted) setState(() => loading = false); }
@@ -849,8 +858,16 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
                   const SizedBox(height: 8),
                   const Text('Revisão de eventos', style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800)),
                   const SizedBox(height: 5),
-                  Text(pendingEvents.length.toString() + ' registro(s) aguardando análise',
+                  Text(pendingEvents.length.toString() + ' evento(s) aguardando revisão',
                     style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                ])),
+              const SizedBox(height: 14),
+              Wrap(spacing: 9, runSpacing: 9, children: [
+                _adminMetric('Organizadores pendentes', pendingOrganizers, Icons.business_outlined),
+                _adminMetric('Eventos publicados', publishedEvents, Icons.event_available_outlined),
+                _adminMetric('Fontes ativas', enabledSources, Icons.rss_feed_rounded),
+                _adminMetric('Eventos para revisar', pendingEvents.length, Icons.fact_check_outlined),
+              ]),
                 ])),
               const SizedBox(height: 20),
               if (errorMessage != null)
@@ -872,6 +889,22 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
                 style: TextStyle(color: muted, fontSize: 11, height: 1.5)),
             ],
           )),
+    );
+  }
+
+  Widget _adminMetric(String label, int value, IconData icon) {
+    return Container(
+      width: 155,
+      padding: const EdgeInsets.all(13),
+      decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(15),
+        border: Border.all(color: Colors.white.withValues(alpha: .06))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(icon, color: const Color(0xFF80B7FF), size: 19),
+        const SizedBox(height: 9),
+        Text(value.toString(), style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 3),
+        Text(label, style: const TextStyle(color: muted, fontSize: 10)),
+      ]),
     );
   }
 
