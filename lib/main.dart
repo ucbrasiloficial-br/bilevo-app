@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -68,52 +70,7 @@ class EventItem {
   final String description;
 }
 
-const List<EventItem> sampleEvents = [
-  EventItem(
-    title: 'Noite Neon Festival',
-    category: 'FESTIVAL',
-    city: 'Manaus, AM',
-    date: 'Sáb, 18 jan • 21:00',
-    price: 'A partir de R\$ 45',
-    tag: 'EM ALTA',
-    icon: Icons.nightlife_rounded,
-    colors: [Color(0xFF173B86), Color(0xFF6C35B8)],
-    description: 'Uma noite de música, luzes e experiências. Confira os setores e escolha seu ingresso para viver o festival.',
-  ),
-  EventItem(
-    title: 'Vozes do Brasil',
-    category: 'SHOW',
-    city: 'São Paulo, SP',
-    date: 'Sex, 24 jan • 20:00',
-    price: 'A partir de R\$ 80',
-    tag: 'DESTAQUE',
-    icon: Icons.graphic_eq_rounded,
-    colors: [Color(0xFF8A3B27), Color(0xFFDB8A36)],
-    description: 'Uma celebração da música brasileira com artistas convidados e uma estrutura especial.',
-  ),
-  EventItem(
-    title: 'Conexão Eletrônica',
-    category: 'MÚSICA',
-    city: 'Fortaleza, CE',
-    date: 'Sáb, 01 fev • 22:00',
-    price: 'A partir de R\$ 60',
-    tag: 'ÚLTIMOS LOTES',
-    icon: Icons.bolt_rounded,
-    colors: [Color(0xFF075B64), Color(0xFF168F9C)],
-    description: 'Uma experiência sonora imersiva com DJs convidados e pista preparada para uma grande noite.',
-  ),
-  EventItem(
-    title: 'Arena das Estrelas',
-    category: 'ESPORTES',
-    city: 'Rio de Janeiro, RJ',
-    date: 'Dom, 09 fev • 16:00',
-    price: 'A partir de R\$ 35',
-    tag: 'NOVO',
-    icon: Icons.stadium_rounded,
-    colors: [Color(0xFF174C37), Color(0xFF55A66A)],
-    description: 'Um encontro esportivo para reunir a torcida e acompanhar grandes momentos.',
-  ),
-];
+const List<EventItem> sampleEvents = [];
 
 class MainShell extends StatefulWidget {
   const MainShell({super.key});
@@ -127,20 +84,28 @@ class _MainShellState extends State<MainShell> {
   String selectedCity = 'Manaus';
   List<EventItem> events = sampleEvents;
   bool loadingEvents = false;
+  bool refreshInProgress = false;
+  Timer? refreshTimer;
 
   @override
   void initState() {
     super.initState();
-    if (supabaseConfigured) _loadPublishedEvents();
+    _loadPublishedEvents();
+    refreshTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      _loadPublishedEvents(showError: false);
+    });
   }
 
-  Future<void> _loadPublishedEvents() async {
-    setState(() => loadingEvents = true);
+  Future<void> _loadPublishedEvents({bool showError = true}) async {
+    if (!supabaseConfigured || refreshInProgress) return;
+    refreshInProgress = true;
+    if (mounted) setState(() => loadingEvents = true);
     try {
       final rows = await Supabase.instance.client
           .from('events')
           .select('title, description, category, venue_name, city, state_code, starts_at')
           .eq('status', 'published')
+          .eq('city', selectedCity)
           .gte('starts_at', DateTime.now().toUtc().toIso8601String())
           .order('starts_at');
       final loaded = rows.map<EventItem>((row) {
@@ -152,23 +117,30 @@ class _MainShellState extends State<MainShell> {
           category: (row['category'] ?? 'EVENTO').toString().toUpperCase(),
           city: city.isEmpty ? (row['venue_name'] ?? 'Brasil').toString() : city,
           date: date,
-          price: 'Consulte os ingressos',
+          price: 'Disponibilidade sob confirmação',
           tag: 'OFICIAL',
           icon: Icons.event_rounded,
           colors: const [Color(0xFF173B86), Color(0xFF287BFF)],
           description: (row['description'] ?? 'Confira as informações deste evento.').toString(),
         );
       }).toList();
-      if (!mounted) return;
-      setState(() => events = loaded);
+      if (mounted) setState(() => events = loaded);
     } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Não foi possível atualizar os eventos. Verifique sua conexão.')),
-      );
+      if (showError && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Não foi possível atualizar os eventos. Verifique sua conexão.')),
+        );
+      }
     } finally {
+      refreshInProgress = false;
       if (mounted) setState(() => loadingEvents = false);
     }
+  }
+
+  @override
+  void dispose() {
+    refreshTimer?.cancel();
+    super.dispose();
   }
 
   @override
@@ -204,7 +176,7 @@ class _MainShellState extends State<MainShell> {
   }
 
   void _chooseCity() {
-    const cities = ['Manaus', 'São Paulo', 'Rio de Janeiro', 'Fortaleza', 'Belém', 'Brasília'];
+    const cities = ['Manaus', 'Brasília'];
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: panel,
@@ -224,6 +196,7 @@ class _MainShellState extends State<MainShell> {
               onTap: () {
                 setState(() => selectedCity = city);
                 Navigator.pop(context);
+                _loadPublishedEvents();
               },
             )),
           ],
@@ -642,21 +615,22 @@ class EventDetailsPage extends StatelessWidget {
           const SizedBox(height: 9),
           Text(event.description, style: const TextStyle(color: muted, height: 1.6)),
           const SizedBox(height: 28),
-          const Text('Ingressos disponíveis', style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+          const Text('Disponibilidade de ingressos', style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
           const SizedBox(height: 12),
-          Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16)), child: Row(children: [
-            const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('Pista • Lote inicial', style: TextStyle(fontWeight: FontWeight.bold)), SizedBox(height: 5), Text('Ingresso individual', style: TextStyle(color: muted, fontSize: 11))])),
-            Text(event.price.replaceFirst('A partir de ', ''), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(event.price, style: const TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            const Text('A publicação deste evento não confirma estoque para venda pela BILEVO. A compra só será liberada quando houver autorização do organizador e inventário próprio validado.', style: TextStyle(color: muted, fontSize: 11, height: 1.5)),
           ])),
           const SizedBox(height: 18),
-          const Text('Prévia demonstrativa: a compra e o pagamento serão habilitados após a integração segura com o servidor.', style: TextStyle(color: muted, fontSize: 11, height: 1.5)),
+          const Text('A BILEVO não está processando pagamentos nesta versão.', style: TextStyle(color: muted, fontSize: 11, height: 1.5)),
           const SizedBox(height: 30),
         ]))),
       ]),
       bottomNavigationBar: SafeArea(child: Padding(padding: const EdgeInsets.fromLTRB(20, 10, 20, 12), child: SizedBox(height: 52, child: FilledButton(
-        onPressed: () => ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Checkout será integrado na próxima etapa.'))),
+        onPressed: null,
         style: FilledButton.styleFrom(backgroundColor: electric, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
-        child: const Text('Continuar', style: TextStyle(fontWeight: FontWeight.bold)),
+        child: const Text('Venda ainda não disponível', style: TextStyle(fontWeight: FontWeight.bold)),
       )))),
     );
   }
