@@ -145,8 +145,16 @@ class _MainShellState extends State<MainShell> {
       if (mounted) setState(() => events = loaded);
     } catch (error) {
       if (showError && mounted) {
+        final details = error.toString();
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Não foi possível atualizar a agenda. Verifique a conexão e a configuração do BILEVO.')),
+          SnackBar(
+            duration: const Duration(seconds: 12),
+            content: Text(
+              'Falha ao carregar eventos: ${details.length > 420 ? details.substring(0, 420) : details}',
+              maxLines: 6,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
         );
       }
     } finally {
