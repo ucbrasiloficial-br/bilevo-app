@@ -657,6 +657,28 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 }
 
+class ProfileOption extends StatelessWidget {
+  final IconData icon;
+  final String title;
+
+  const ProfileOption({super.key, required this.icon, required this.title});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+      leading: Icon(icon, color: const Color(0xFF80B7FF)),
+      title: Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+      trailing: const Icon(Icons.chevron_right_rounded, color: muted),
+      onTap: () {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Esta função será disponibilizada em uma próxima atualização.')),
+        );
+      },
+    );
+  }
+}
+
 class AuthenticationPage extends StatefulWidget {
   const AuthenticationPage({super.key});
   @override
