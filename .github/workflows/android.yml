@@ -34,6 +34,18 @@ jobs:
       - name: Generate Android platform
         run: flutter create --platforms=android --org br.com.bilevo --project-name bilevo .
 
+      - name: Ensure Android internet permission
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          s = p.read_text()
+          permission = '<uses-permission android:name="android.permission.INTERNET"/>'
+          if permission not in s:
+              s = s.replace('<application', permission + '\n    <application', 1)
+              p.write_text(s)
+          PY
+
       - name: Install dependencies
         run: flutter pub get
 
