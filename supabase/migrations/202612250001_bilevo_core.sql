@@ -15,6 +15,23 @@ create table public.profiles (
   updated_at timestamptz not null default now()
 );
 
+create or replace function public.handle_new_user()
+returns trigger language plpgsql security definer
+set search_path = public
+as $
+begin
+  insert into public.profiles(id, full_name)
+  values (new.id, coalesce(new.raw_user_meta_data->>'full_name', new.raw_user_meta_data->>'name'))
+  on conflict (id) do nothing;
+  return new;
+end;
+$;
+
+drop trigger if exists on_auth_user_created_bilevo on auth.users;
+create trigger on_auth_user_created_bilevo
+after insert on auth.users
+for each row execute procedure public.handle_new_user();
+
 create table public.organizers (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references public.profiles(id),
@@ -191,9 +208,8 @@ create policy "organizers read owner or admin" on public.organizers for select
 using (owner_id = auth.uid() or public.is_admin());
 create policy "organizers create own" on public.organizers for insert
 with check (owner_id = auth.uid() and verification_status = 'pending');
-create policy "organizers update owner or admin" on public.organizers for update
-using (owner_id = auth.uid() or public.is_admin())
-with check (owner_id = auth.uid() or public.is_admin());
+create policy "organizers update admin only" on public.organizers for update
+using (public.is_admin()) with check (public.is_admin());
 
 create policy "published events visible" on public.events for select
 using (status = 'published' or public.is_admin() or exists(
@@ -203,7 +219,7 @@ create policy "approved organizer creates draft" on public.events for insert
 with check (public.is_approved_organizer(organizer_id) and status = 'draft');
 create policy "owner edits own event or admin" on public.events for update
 using (public.is_admin() or exists(select 1 from public.organizers o where o.id = organizer_id and o.owner_id = auth.uid()))
-with check (public.is_admin() or exists(select 1 from public.organizers o where o.id = organizer_id and o.owner_id = auth.uid()));
+with check (public.is_admin() or (status in ('draft','pending_review') and exists(select 1 from public.organizers o where o.id = organizer_id and o.owner_id = auth.uid())));
 
 create policy "published ticket types visible" on public.ticket_types for select
 using (exists(select 1 from public.events e where e.id = event_id and e.status = 'published') or public.is_admin());
