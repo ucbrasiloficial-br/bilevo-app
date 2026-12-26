@@ -4,9 +4,20 @@
 
 - Esquema Supabase para perfis, organizadores, eventos, eventos importados, lotes, pedidos, ingressos e repasses.
 - RLS habilitado nas tabelas.
-- Importador administrativo da Ticketmaster Discovery API, limitado ao Brasil.
+- Catálogo informativo inicial de eventos públicos em Manaus e Brasília, com fonte e link de referência.
+- Eventos descobertos não são estoque de ingressos nem autorização de revenda.
 - Checkout em modo de homologação: não cobra e não simula pagamento aprovado.
 - Eventos importados ficam em `pending`; não são publicados nem liberados para venda automaticamente.
+
+## Atualizar o catálogo público de Manaus e Brasília
+
+1. Abra o Supabase Dashboard do projeto BILEVO.
+2. Entre em **SQL Editor** e crie uma nova consulta.
+3. Copie e execute o conteúdo de `supabase/migrations/202612260001_public_event_discoveries.sql`.
+4. O catálogo inicial inclui agendas institucionais e eventos públicos com fonte identificada. Registros comerciais sem classificação etária, página individual confiável ou confirmação de estoque permanecem ocultos.
+5. O aplicativo consulta `public_event_discoveries` por cidade e atualiza a consulta local a cada 60 segundos enquanto estiver aberto.
+
+**Limite da atualização:** os 60 segundos atualizam a leitura do banco no aplicativo; não significam que cada site externo seja consultado a cada minuto. As fontes públicas consultadas não oferecem um feed universal e autorizado com disponibilidade de ingressos em tempo real. Cada fonte precisa de integração própria e permissão/limites documentados.
 
 ## Criar o projeto Supabase
 
@@ -65,4 +76,8 @@ Não grave dados de cartão. Use checkout/tokenização hospedados pelo provedor
 
 ## Limitações conhecidas
 
-A interface Flutter atual ainda contém eventos demonstrativos. Esta etapa cria a fundação de backend, mas não conecta o app ao Supabase nem ativa pagamentos. A próxima etapa é configurar o projeto Supabase, conectar o app e criar a Central Administrativa.
+- O catálogo inicial é curado e informativo, não representa todos os eventos existentes nas duas cidades.
+- Eventos comerciais externos permanecem ocultos até validação de classificação etária, página individual, autorização de divulgação e fonte de estoque.
+- O app consulta o catálogo a cada 60 segundos enquanto está aberto; a ingestão externa não é universal nem ocorre a cada minuto.
+- A disponibilidade mostrada em sites externos não é garantida para a BILEVO. Não há checkout nem venda habilitada nesta versão.
+- A função Ticketmaster continua opcional e depende de aprovação e credenciais próprias; não é necessária para o catálogo institucional inicial.
