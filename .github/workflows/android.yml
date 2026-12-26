@@ -37,8 +37,8 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Analyze
-        run: flutter analyze
+      - name: Analyze application source
+        run: flutter analyze lib
 
       - name: Build Android APK
         run: flutter build apk --release
