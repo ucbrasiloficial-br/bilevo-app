@@ -1,6 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
-void main() {
+bool supabaseConfigured = false;
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  const supabaseUrl = String.fromEnvironment('SUPABASE_URL');
+  const supabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
+  if (supabaseUrl.isNotEmpty && supabaseAnonKey.isNotEmpty) {
+    await Supabase.initialize(url: supabaseUrl, anonKey: supabaseAnonKey);
+    supabaseConfigured = true;
+  }
   runApp(const BilevoApp());
 }
 
@@ -115,17 +125,63 @@ class MainShell extends StatefulWidget {
 class _MainShellState extends State<MainShell> {
   int selectedTab = 0;
   String selectedCity = 'Manaus';
+  List<EventItem> events = sampleEvents;
+  bool loadingEvents = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (supabaseConfigured) _loadPublishedEvents();
+  }
+
+  Future<void> _loadPublishedEvents() async {
+    setState(() => loadingEvents = true);
+    try {
+      final rows = await Supabase.instance.client
+          .from('events')
+          .select('title, description, category, venue_name, city, state_code, starts_at')
+          .eq('status', 'published')
+          .gte('starts_at', DateTime.now().toUtc().toIso8601String())
+          .order('starts_at');
+      final loaded = rows.map<EventItem>((row) {
+        final start = DateTime.parse(row['starts_at'].toString()).toLocal();
+        final date = '${start.day.toString().padLeft(2, '0')}/${start.month.toString().padLeft(2, '0')}/${start.year} • ${start.hour.toString().padLeft(2, '0')}:${start.minute.toString().padLeft(2, '0')}';
+        final city = [row['city'], row['state_code']].where((v) => v != null && v.toString().isNotEmpty).join(', ');
+        return EventItem(
+          title: (row['title'] ?? 'Evento').toString(),
+          category: (row['category'] ?? 'EVENTO').toString().toUpperCase(),
+          city: city.isEmpty ? (row['venue_name'] ?? 'Brasil').toString() : city,
+          date: date,
+          price: 'Consulte os ingressos',
+          tag: 'OFICIAL',
+          icon: Icons.event_rounded,
+          colors: const [Color(0xFF173B86), Color(0xFF287BFF)],
+          description: (row['description'] ?? 'Confira as informações deste evento.').toString(),
+        );
+      }).toList();
+      if (!mounted) return;
+      setState(() => events = loaded);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Não foi possível atualizar os eventos. Verifique sua conexão.')),
+      );
+    } finally {
+      if (mounted) setState(() => loadingEvents = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final pages = [
       HomePage(
         city: selectedCity,
+        events: events,
         onCityTap: _chooseCity,
         onExplore: () => setState(() => selectedTab = 1),
         onEventTap: _openEvent,
       ),
-      ExplorePage(onEventTap: _openEvent),
+      ExplorePage(events: events, onEventTap: _openEvent),
       const TicketsPage(),
       const ProfilePage(),
     ];
@@ -184,6 +240,7 @@ class _MainShellState extends State<MainShell> {
 class HomePage extends StatelessWidget {
   const HomePage({
     required this.city,
+    required this.events,
     required this.onCityTap,
     required this.onExplore,
     required this.onEventTap,
@@ -191,6 +248,7 @@ class HomePage extends StatelessWidget {
   });
 
   final String city;
+  final List<EventItem> events;
   final VoidCallback onCityTap;
   final VoidCallback onExplore;
   final ValueChanged<EventItem> onEventTap;
@@ -255,7 +313,10 @@ class HomePage extends StatelessWidget {
                   const SizedBox(height: 22),
                   const SectionHeading(title: 'Em destaque', action: 'Ver todos'),
                   const SizedBox(height: 12),
-                  FeaturedEventCard(event: sampleEvents.first, onTap: () => onEventTap(sampleEvents.first)),
+                  if (events.isNotEmpty)
+                    FeaturedEventCard(event: events.first, onTap: () => onEventTap(events.first))
+                  else
+                    const Text('Nenhum evento publicado no momento.', style: TextStyle(color: muted, fontSize: 12)),
                   const SizedBox(height: 25),
                   const SectionHeading(title: 'Explore por categoria'),
                   const SizedBox(height: 13),
@@ -275,7 +336,7 @@ class HomePage extends StatelessWidget {
                   const SizedBox(height: 22),
                   SectionHeading(title: 'Perto de você', action: 'Explorar', onAction: onExplore),
                   const SizedBox(height: 12),
-                  ...sampleEvents.skip(1).map((event) => Padding(
+                  ...events.skip(1).map((event) => Padding(
                     padding: const EdgeInsets.only(bottom: 12),
                     child: EventListCard(event: event, onTap: () => onEventTap(event)),
                   )),
@@ -418,7 +479,8 @@ class EventListCard extends StatelessWidget {
 }
 
 class ExplorePage extends StatefulWidget {
-  const ExplorePage({required this.onEventTap, super.key});
+  const ExplorePage({required this.events, required this.onEventTap, super.key});
+  final List<EventItem> events;
   final ValueChanged<EventItem> onEventTap;
 
   @override
@@ -432,7 +494,7 @@ class _ExplorePageState extends State<ExplorePage> {
 
   @override
   Widget build(BuildContext context) {
-    final filtered = sampleEvents.where((event) {
+    final filtered = widget.events.where((event) {
       final matchesQuery = event.title.toLowerCase().contains(query.toLowerCase()) || event.city.toLowerCase().contains(query.toLowerCase());
       final matchesCategory = category == 'Todos' || event.category.toLowerCase().contains(category == 'Shows' ? 'show' : category == 'Festas' ? 'festa' : category == 'Festivais' ? 'festival' : 'esporte');
       return matchesQuery && matchesCategory;
@@ -462,7 +524,7 @@ class _ExplorePageState extends State<ExplorePage> {
         )).toList())),
       ]))),
       SliverPadding(padding: const EdgeInsets.fromLTRB(20, 4, 20, 24), sliver: filtered.isEmpty
-        ? const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.only(top: 50), child: Center(child: Text('Nenhum evento encontrado.', style: TextStyle(color: muted)))))
+        ? const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.only(top: 50), child: Center(child: Text('Nenhum evento publicado encontrado.', style: TextStyle(color: muted)))))
         : SliverList(delegate: SliverChildBuilderDelegate((context, index) {
           final event = filtered[index];
           return Padding(padding: const EdgeInsets.only(bottom: 12), child: EventListCard(event: event, onTap: () => widget.onEventTap(event)));
