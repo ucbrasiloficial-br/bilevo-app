@@ -788,6 +788,8 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
   List<Map<String, dynamic>> organizerQueue = [];
   int publishedEvents = 0;
   int enabledSources = 0;
+  List<Map<String, dynamic>> sources = [];
+  List<Map<String, dynamic>> recentImportRuns = [];
   final Set<String> processing = {};
 
   @override
@@ -816,12 +818,115 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
           pendingOrganizers = organizerQueue.length;
           final publishedRows = await client.from('events').select('id').eq('status', 'published');
           publishedEvents = publishedRows.length;
-          final sourceRows = await client.from('event_sources').select('id').eq('enabled', true);
-          enabledSources = sourceRows.length;
-        } else { pendingEvents = []; organizerQueue = []; pendingOrganizers = 0; publishedEvents = 0; enabledSources = 0; }
+          final sourceRows = await client.from('event_sources')
+            .select('id, name, source_type, feed_url, city, state_code, enabled, requires_review, last_synced_at, last_sync_status')
+            .order('created_at', ascending: false);
+          sources = List<Map<String, dynamic>>.from(sourceRows);
+          enabledSources = sources.where((source) => source['enabled'] == true).length;
+          final runRows = await client.from('event_import_runs')
+            .select('id, status, items_seen, items_added, items_updated, error_message, started_at, finished_at')
+            .order('started_at', ascending: false).limit(5);
+          recentImportRuns = List<Map<String, dynamic>>.from(runRows);
+        } else { pendingEvents = []; organizerQueue = []; pendingOrganizers = 0; publishedEvents = 0; enabledSources = 0; sources = []; recentImportRuns = []; }
       }
     } catch (error) { errorMessage = error.toString(); }
     finally { if (mounted) setState(() => loading = false); }
+  }
+
+  Future<void> _toggleSource(Map<String, dynamic> source, bool enabled) async {
+    final id = source['id'].toString();
+    setState(() => processing.add(id));
+    try {
+      await Supabase.instance.client.from('event_sources')
+        .update({'enabled': enabled, 'updated_at': DateTime.now().toUtc().toIso8601String()})
+        .eq('id', id);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(enabled ? 'Fonte ativada.' : 'Fonte desativada.')));
+      await _loadPendingEvents();
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Não foi possível atualizar a fonte: $error')));
+    } finally { if (mounted) setState(() => processing.remove(id)); }
+  }
+
+  Future<void> _addSource() async {
+    final name = TextEditingController();
+    final url = TextEditingController();
+    final city = TextEditingController();
+    final stateCode = TextEditingController();
+    String sourceType = 'rss';
+    bool requiresReview = true;
+    final formKey = GlobalKey<FormState>();
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(builder: (context, setDialogState) =>
+        AlertDialog(
+          backgroundColor: panel,
+          title: const Text('Adicionar fonte de eventos'),
+          content: Form(
+            key: formKey,
+            child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+              TextFormField(controller: name, decoration: const InputDecoration(labelText: 'Nome da fonte'),
+                validator: (value) => value == null || value.trim().isEmpty ? 'Informe o nome.' : null),
+              const SizedBox(height: 10),
+              TextFormField(controller: url, keyboardType: TextInputType.url,
+                decoration: const InputDecoration(labelText: 'URL do feed HTTPS'),
+                validator: (value) {
+                  final uri = Uri.tryParse((value ?? '').trim());
+                  return uri == null || uri.scheme != 'https' || uri.host.isEmpty
+                    ? 'Informe uma URL HTTPS válida.' : null;
+                }),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                value: sourceType,
+                decoration: const InputDecoration(labelText: 'Formato da fonte'),
+                items: const [
+                  DropdownMenuItem(value: 'rss', child: Text('RSS')),
+                  DropdownMenuItem(value: 'atom', child: Text('Atom')),
+                  DropdownMenuItem(value: 'json_api', child: Text('API JSON')),
+                  DropdownMenuItem(value: 'manual', child: Text('Manual')),
+                ],
+                onChanged: (value) => setDialogState(() => sourceType = value ?? 'rss')),
+              const SizedBox(height: 10),
+              TextFormField(controller: city, decoration: const InputDecoration(labelText: 'Cidade (opcional)')),
+              TextFormField(controller: stateCode, textCapitalization: TextCapitalization.characters,
+                decoration: const InputDecoration(labelText: 'UF (opcional)')),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: requiresReview,
+                onChanged: (value) => setDialogState(() => requiresReview = value),
+                title: const Text('Exigir revisão manual'),
+                subtitle: const Text('Recomendado para toda fonte nova.', style: TextStyle(color: muted, fontSize: 11))),
+            ]))),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancelar')),
+            FilledButton(onPressed: () {
+              if (formKey.currentState!.validate()) Navigator.pop(dialogContext, true);
+            }, child: const Text('Salvar fonte')),
+          ],
+        )),
+    );
+    if (result == true) {
+      try {
+        await Supabase.instance.client.from('event_sources').insert({
+          'name': name.text.trim(),
+          'feed_url': url.text.trim(),
+          'source_type': sourceType,
+          'city': city.text.trim().isEmpty ? null : city.text.trim(),
+          'state_code': stateCode.text.trim().isEmpty ? null : stateCode.text.trim().toUpperCase(),
+          'enabled': false,
+          'requires_review': requiresReview,
+          'created_by': Supabase.instance.client.auth.currentUser?.id,
+        });
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Fonte cadastrada e mantida desativada até a validação.')));
+        await _loadPendingEvents();
+      } catch (error) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Falha ao cadastrar fonte: $error')));
+      }
+    }
+    name.dispose(); url.dispose(); city.dispose(); stateCode.dispose();
   }
 
   Future<void> _reviewOrganizer(Map<String, dynamic> organizer, String decision) async {
@@ -886,7 +991,33 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
                     _adminMetric('Eventos para revisar', pendingEvents.length, Icons.fact_check_outlined),
                   ]),
                 ])),
-              const SizedBox(height: 20),
+              const SizedBox(height: 22),
+              Row(children: [
+                const Expanded(child: SectionHeading(title: 'Fontes de eventos')),
+                FilledButton.icon(
+                  onPressed: _addSource,
+                  icon: const Icon(Icons.add, size: 17),
+                  label: const Text('Adicionar'),
+                  style: FilledButton.styleFrom(backgroundColor: electric)),
+              ]),
+              const SizedBox(height: 8),
+              if (sources.isEmpty)
+                const Text('Nenhuma fonte cadastrada. Adicione um feed público e confiável.',
+                  style: TextStyle(color: muted, fontSize: 12))
+              else
+                ...sources.map(_buildSourceCard),
+              const SizedBox(height: 12),
+              const Text('As fontes novas começam desativadas. A ativação apenas habilita a fonte para um serviço de importação no servidor; não executa a coleta pelo aplicativo.',
+                style: TextStyle(color: muted, fontSize: 11, height: 1.5)),
+              const SizedBox(height: 18),
+              const SectionHeading(title: 'Últimas execuções de importação'),
+              const SizedBox(height: 8),
+              if (recentImportRuns.isEmpty)
+                const Text('Nenhuma execução registrada até agora.',
+                  style: TextStyle(color: muted, fontSize: 12))
+              else
+                ...recentImportRuns.map(_buildImportRunCard),
+              const SizedBox(height: 22),
               const SectionHeading(title: 'Organizadores aguardando análise'),
               const SizedBox(height: 10),
               if (organizerQueue.isEmpty)
@@ -930,6 +1061,80 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
         Text(value.toString(), style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w800)),
         const SizedBox(height: 3),
         Text(label, style: const TextStyle(color: muted, fontSize: 10)),
+      ]),
+    );
+  }
+
+  Widget _buildSourceCard(Map<String, dynamic> source) {
+    final id = source['id'].toString();
+    final busy = processing.contains(id);
+    final enabled = source['enabled'] == true;
+    final place = [source['city'], source['state_code']]
+      .where((value) => value != null && value.toString().isNotEmpty).join(' / ');
+    final lastSync = source['last_synced_at'] == null
+      ? 'Ainda não sincronizada'
+      : DateTime.tryParse(source['last_synced_at'].toString())?.toLocal().toString() ?? 'Data indisponível';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(15),
+        border: Border.all(color: Colors.white.withValues(alpha: .06))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: Text((source['name'] ?? 'Fonte').toString(),
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14))),
+          Text(enabled ? 'ATIVA' : 'DESATIVADA',
+            style: TextStyle(color: enabled ? const Color(0xFF70D6A0) : muted,
+              fontSize: 9, fontWeight: FontWeight.bold, letterSpacing: 1)),
+        ]),
+        const SizedBox(height: 5),
+        Text(source['source_type'].toString() + ' · ' + place,
+          style: const TextStyle(color: muted, fontSize: 11)),
+        const SizedBox(height: 5),
+        Text((source['feed_url'] ?? '').toString(), maxLines: 2,
+          overflow: TextOverflow.ellipsis, style: const TextStyle(color: Color(0xFF80B7FF), fontSize: 10)),
+        const SizedBox(height: 5),
+        Text('Última sincronização: ' + lastSync,
+          style: const TextStyle(color: muted, fontSize: 10)),
+        Text('Revisão manual: ' + (source['requires_review'] == true ? 'obrigatória' : 'não exigida'),
+          style: const TextStyle(color: muted, fontSize: 10)),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          value: enabled,
+          onChanged: busy ? null : (value) => _toggleSource(source, value),
+          title: const Text('Fonte habilitada', style: TextStyle(fontSize: 12)),
+          subtitle: const Text('Apenas configuração; a importação é executada no servidor.',
+            style: TextStyle(color: muted, fontSize: 10)),
+        ),
+      ]),
+    );
+  }
+
+  Widget _buildImportRunCard(Map<String, dynamic> run) {
+    final status = (run['status'] ?? 'desconhecido').toString();
+    final failed = status == 'failed';
+    final started = DateTime.tryParse((run['started_at'] ?? '').toString())?.toLocal().toString()
+      ?? 'Data indisponível';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(13)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(failed ? Icons.error_outline : Icons.history_rounded,
+            color: failed ? Colors.orangeAccent : const Color(0xFF80B7FF), size: 18),
+          const SizedBox(width: 8),
+          Expanded(child: Text(status.toUpperCase(),
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11))),
+          Text(started, style: const TextStyle(color: muted, fontSize: 9)),
+        ]),
+        const SizedBox(height: 6),
+        Text('Vistos: ' + run['items_seen'].toString() + ' · Novos: ' +
+          run['items_added'].toString() + ' · Atualizados: ' + run['items_updated'].toString(),
+          style: const TextStyle(color: muted, fontSize: 10)),
+        if ((run['error_message'] ?? '').toString().isNotEmpty)
+          Text(run['error_message'].toString(), maxLines: 2, overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.orangeAccent, fontSize: 10)),
       ]),
     );
   }
