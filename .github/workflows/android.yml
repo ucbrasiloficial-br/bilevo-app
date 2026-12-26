@@ -31,6 +31,9 @@ jobs:
       - name: Flutter version
         run: flutter --version
 
+      - name: Generate Android platform
+        run: flutter create --platforms=android --org br.com.bilevo --project-name bilevo .
+
       - name: Install dependencies
         run: flutter pub get
 
