@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 bool supabaseConfigured = false;
 
@@ -57,6 +58,9 @@ class EventItem {
     required this.icon,
     required this.colors,
     required this.description,
+    required this.sourceName,
+    required this.sourceUrl,
+    required this.ticketNote,
   });
 
   final String title;
@@ -68,6 +72,9 @@ class EventItem {
   final IconData icon;
   final List<Color> colors;
   final String description;
+  final String sourceName;
+  final String sourceUrl;
+  final String ticketNote;
 }
 
 const List<EventItem> sampleEvents = [];
@@ -102,33 +109,44 @@ class _MainShellState extends State<MainShell> {
     if (mounted) setState(() => loadingEvents = true);
     try {
       final rows = await Supabase.instance.client
-          .from('events')
-          .select('title, description, category, venue_name, city, state_code, starts_at')
-          .eq('status', 'published')
+          .from('public_event_discoveries')
+          .select('title, description, category, venue_name, city, state_code, starts_at, ends_at, date_label, entry_type, ticket_status, ticket_note, source_name, source_url')
+          .eq('active', true)
           .eq('city', selectedCity)
-          .gte('starts_at', DateTime.now().toUtc().toIso8601String())
           .order('starts_at');
-      final loaded = rows.map<EventItem>((row) {
-        final start = DateTime.parse(row['starts_at'].toString()).toLocal();
-        final date = '${start.day.toString().padLeft(2, '0')}/${start.month.toString().padLeft(2, '0')}/${start.year} • ${start.hour.toString().padLeft(2, '0')}:${start.minute.toString().padLeft(2, '0')}';
+      final now = DateTime.now().toUtc();
+      final loaded = rows.where((row) {
+        final startsAt = DateTime.parse(row['starts_at'].toString()).toUtc();
+        final endsAt = row['ends_at'] == null ? null : DateTime.parse(row['ends_at'].toString()).toUtc();
+        return (endsAt != null && !endsAt.isBefore(now)) || !startsAt.isBefore(now);
+      }).map<EventItem>((row) {
         final city = [row['city'], row['state_code']].where((v) => v != null && v.toString().isNotEmpty).join(', ');
+        final entryType = (row['entry_type'] ?? 'unknown').toString();
+        final priceLabel = entryType == 'free'
+            ? 'Entrada gratuita (conforme fonte)'
+            : 'Preço e disponibilidade a confirmar';
+        final status = (row['ticket_status'] ?? 'unverified').toString();
+        final ticketNote = (row['ticket_note'] ?? 'Consulte a fonte oficial.').toString();
         return EventItem(
           title: (row['title'] ?? 'Evento').toString(),
           category: (row['category'] ?? 'EVENTO').toString().toUpperCase(),
           city: city.isEmpty ? (row['venue_name'] ?? 'Brasil').toString() : city,
-          date: date,
-          price: 'Disponibilidade sob confirmação',
-          tag: 'OFICIAL',
+          date: (row['date_label'] ?? 'Data a confirmar').toString(),
+          price: priceLabel,
+          tag: status == 'unverified' ? 'FONTE EXTERNA' : 'AGENDA',
           icon: Icons.event_rounded,
           colors: const [Color(0xFF173B86), Color(0xFF287BFF)],
           description: (row['description'] ?? 'Confira as informações deste evento.').toString(),
+          sourceName: (row['source_name'] ?? 'Fonte externa').toString(),
+          sourceUrl: (row['source_url'] ?? '').toString(),
+          ticketNote: ticketNote,
         );
       }).toList();
       if (mounted) setState(() => events = loaded);
     } catch (error) {
       if (showError && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Não foi possível atualizar os eventos. Verifique sua conexão.')),
+          const SnackBar(content: Text('Não foi possível atualizar a agenda. Verifique a conexão e a configuração do BILEVO.')),
         );
       }
     } finally {
@@ -620,10 +638,23 @@ class EventDetailsPage extends StatelessWidget {
           Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(event.price, style: const TextStyle(fontWeight: FontWeight.bold)),
             const SizedBox(height: 8),
-            const Text('A publicação deste evento não confirma estoque para venda pela BILEVO. A compra só será liberada quando houver autorização do organizador e inventário próprio validado.', style: TextStyle(color: muted, fontSize: 11, height: 1.5)),
+            Text(event.ticketNote, style: const TextStyle(color: muted, fontSize: 11, height: 1.5)),
           ])),
           const SizedBox(height: 18),
           const Text('A BILEVO não está processando pagamentos nesta versão.', style: TextStyle(color: muted, fontSize: 11, height: 1.5)),
+          const SizedBox(height: 16),
+          Text('Fonte: ${event.sourceName}', style: const TextStyle(color: muted, fontSize: 11)),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: event.sourceUrl.isEmpty ? null : () async {
+              final uri = Uri.tryParse(event.sourceUrl);
+              if (uri != null && await canLaunchUrl(uri)) {
+                await launchUrl(uri, mode: LaunchMode.externalApplication);
+              }
+            },
+            icon: const Icon(Icons.open_in_new_rounded, size: 17),
+            label: const Text('Consultar fonte do evento'),
+          ),
           const SizedBox(height: 30),
         ]))),
       ]),
