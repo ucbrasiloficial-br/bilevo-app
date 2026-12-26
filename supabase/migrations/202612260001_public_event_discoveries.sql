@@ -81,3 +81,22 @@ on conflict (source_key) do update set
   active=true,
   last_verified_at=now(),
   updated_at=now();
+
+-- Do not list private ticketed events until age classification, organizer authority,
+-- direct event URL, and current ticket inventory have been independently verified.
+update public.public_event_discoveries
+set active = false
+where source_key in (
+  'manaus-bloco-pimentosa-2027',
+  'manaus-sereias-panair-2027',
+  'manaus-java-day-2027',
+  'manaus-camila-barros-2027',
+  'brasilia-sarau-democracia-2027',
+  'brasilia-eduardo-souza-2027',
+  'brasilia-grupo-accordi-2027',
+  'brasilia-virada-djavanica-2027',
+  'brasilia-sabor-cuba-2027',
+  'brasilia-bloco-divas-2027',
+  'brasilia-3-no-brega-2027',
+  'brasilia-folia-estrelas-2027'
+);
