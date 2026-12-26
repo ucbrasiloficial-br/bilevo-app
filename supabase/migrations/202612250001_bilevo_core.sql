@@ -18,7 +18,7 @@ create table public.profiles (
 create or replace function public.handle_new_user()
 returns trigger language plpgsql security definer
 set search_path = public
-as $
+as $$
 begin
   insert into public.profiles(id, full_name)
   values (new.id, coalesce(new.raw_user_meta_data->>'full_name', new.raw_user_meta_data->>'name'))
@@ -175,7 +175,7 @@ create index payouts_status_idx on public.organizer_payouts(status, created_at d
 create or replace function public.current_app_role()
 returns public.app_role language sql stable security definer
 set search_path = public
-as $
+as $$
   select role from public.profiles where id = auth.uid();
 $;
 
