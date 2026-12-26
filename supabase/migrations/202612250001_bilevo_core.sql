@@ -25,7 +25,7 @@ begin
   on conflict (id) do nothing;
   return new;
 end;
-$;
+$$;
 
 drop trigger if exists on_auth_user_created_bilevo on auth.users;
 create trigger on_auth_user_created_bilevo
@@ -177,7 +177,7 @@ returns public.app_role language sql stable security definer
 set search_path = public
 as $$
   select role from public.profiles where id = auth.uid();
-$;
+$$;
 
 create or replace function public.is_admin()
 returns boolean language sql stable security definer
