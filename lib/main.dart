@@ -559,26 +559,94 @@ class TicketsPage extends StatelessWidget {
   }
 }
 
-class ProfilePage extends StatelessWidget {
+class ProfilePage extends StatefulWidget {
   const ProfilePage({super.key});
+  @override
+  State<ProfilePage> createState() => _ProfilePageState();
+}
+
+class _ProfilePageState extends State<ProfilePage> {
+  User? user;
+  String role = 'customer';
+  bool loading = true;
+
+  @override
+  void initState() { super.initState(); _refreshAccount(); }
+
+  Future<void> _refreshAccount() async {
+    if (!supabaseConfigured) { if (mounted) setState(() => loading = false); return; }
+    final current = Supabase.instance.client.auth.currentUser;
+    String currentRole = 'customer';
+    if (current != null) {
+      try {
+        final profile = await Supabase.instance.client.from('profiles')
+            .select('role').eq('id', current.id).maybeSingle();
+        currentRole = (profile?['role'] ?? 'customer').toString();
+      } catch (_) { currentRole = 'customer'; }
+    }
+    if (mounted) setState(() { user = current; role = currentRole; loading = false; });
+  }
+
+  Future<void> _openAuthentication() async {
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => const AuthenticationPage()));
+    if (changed == true) await _refreshAccount();
+  }
+
+  Future<void> _signOut() async {
+    await Supabase.instance.client.auth.signOut();
+    await _refreshAccount();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final signedIn = user != null;
     return SafeArea(child: ListView(padding: const EdgeInsets.all(22), children: [
       const SizedBox(height: 12),
       const Text('Sua conta', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800)),
       const SizedBox(height: 22),
-      Container(padding: const EdgeInsets.all(18), decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(18)), child: const Row(children: [
-        CircleAvatar(radius: 27, backgroundColor: panel2, child: Icon(Icons.person_rounded, color: Color(0xFF83B8FF), size: 29)),
-        SizedBox(width: 13),
-        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Bem-vindo à BILEVO', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-          SizedBox(height: 4),
-          Text('Entre ou crie sua conta para continuar.', style: TextStyle(color: muted, fontSize: 11)),
-        ])),
-      ])),
-      const SizedBox(height: 20),
-      const ProfileOption(icon: Icons.person_outline, title: 'Dados pessoais'),
+      Container(
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(18)),
+        child: loading ? const Center(child: CircularProgressIndicator()) : Row(children: [
+          CircleAvatar(radius: 27, backgroundColor: panel2,
+            child: Icon(signedIn ? Icons.person_rounded : Icons.person_outline_rounded, color: const Color(0xFF83B8FF), size: 29)),
+          const SizedBox(width: 13),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(signedIn ? (user!.email ?? 'Conta BILEVO') : 'Bem-vindo à BILEVO',
+              maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+            const SizedBox(height: 4),
+            Text(signedIn ? (role == 'admin' ? 'Administrador' : 'Conta conectada') : 'Entre ou crie sua conta para continuar.',
+              style: const TextStyle(color: muted, fontSize: 11)),
+          ])),
+        ]),
+      ),
+      const SizedBox(height: 16),
+      if (!supabaseConfigured)
+        const Text('O serviço de conta ainda não está configurado nesta instalação.', style: TextStyle(color: muted))
+      else if (!signedIn)
+        FilledButton.icon(
+          onPressed: loading ? null : _openAuthentication,
+          icon: const Icon(Icons.login_rounded), label: const Text('Entrar ou criar conta'),
+          style: FilledButton.styleFrom(backgroundColor: electric, minimumSize: const Size.fromHeight(50)))
+      else ...[
+        if (role == 'admin')
+          ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+            leading: const Icon(Icons.admin_panel_settings_outlined, color: Color(0xFF80B7FF)),
+            title: const Text('Painel administrativo', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+            subtitle: const Text('Revisar eventos e importações', style: TextStyle(color: muted, fontSize: 11)),
+            trailing: const Icon(Icons.chevron_right_rounded, color: muted),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AdminPanelPage())),
+          ),
+        ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+          leading: const Icon(Icons.logout_rounded, color: Color(0xFF80B7FF)),
+          title: const Text('Sair da conta', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          onTap: _signOut),
+      ],
+      const Divider(height: 28, color: Color(0xFF263248)),
       const ProfileOption(icon: Icons.receipt_long_outlined, title: 'Histórico de compras'),
       const ProfileOption(icon: Icons.favorite_border_rounded, title: 'Eventos favoritos'),
       const ProfileOption(icon: Icons.help_outline_rounded, title: 'Ajuda e suporte'),
@@ -589,22 +657,241 @@ class ProfilePage extends StatelessWidget {
   }
 }
 
-class ProfileOption extends StatelessWidget {
-  const ProfileOption({required this.icon, required this.title, super.key});
-  final IconData icon;
-  final String title;
+class AuthenticationPage extends StatefulWidget {
+  const AuthenticationPage({super.key});
+  @override
+  State<AuthenticationPage> createState() => _AuthenticationPageState();
+}
+
+class _AuthenticationPageState extends State<AuthenticationPage> {
+  final emailController = TextEditingController();
+  final passwordController = TextEditingController();
+  final nameController = TextEditingController();
+  bool creatingAccount = false;
+  bool busy = false;
+  bool obscurePassword = true;
+
+  @override
+  void dispose() {
+    emailController.dispose(); passwordController.dispose(); nameController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final email = emailController.text.trim();
+    final password = passwordController.text;
+    if (email.isEmpty || password.length < 6 || (creatingAccount && nameController.text.trim().isEmpty)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Informe os dados. A senha deve ter pelo menos 6 caracteres.')));
+      return;
+    }
+    setState(() => busy = true);
+    try {
+      final auth = Supabase.instance.client.auth;
+      if (creatingAccount) {
+        final result = await auth.signUp(email: email, password: password,
+          data: {'full_name': nameController.text.trim()});
+        if (result.session == null) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Cadastro enviado. Confirme seu e-mail e depois entre na conta.')));
+          setState(() => creatingAccount = false);
+          return;
+        }
+      } else {
+        await auth.signInWithPassword(email: email, password: password);
+      }
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } on AuthException catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Não foi possível concluir: $error')));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-      leading: Icon(icon, color: const Color(0xFF80B7FF)),
-      title: Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-      trailing: const Icon(Icons.chevron_right_rounded, color: muted),
-      onTap: () {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Esta área será ativada nas próximas etapas.')));
-      },
+    return Scaffold(
+      appBar: AppBar(title: const Text('Acesso BILEVO'), backgroundColor: ink),
+      body: SafeArea(child: ListView(padding: const EdgeInsets.fromLTRB(22, 28, 22, 30), children: [
+        Container(width: 62, height: 62,
+          decoration: BoxDecoration(color: electric.withValues(alpha: .16), borderRadius: BorderRadius.circular(18)),
+          child: const Icon(Icons.confirmation_number_rounded, color: Color(0xFF78B4FF), size: 32)),
+        const SizedBox(height: 22),
+        Text(creatingAccount ? 'Crie sua conta' : 'Que bom ter você aqui',
+          style: const TextStyle(fontSize: 27, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 8),
+        const Text('Acesse seus recursos e acompanhe sua experiência.', style: TextStyle(color: muted, height: 1.5)),
+        const SizedBox(height: 28),
+        if (creatingAccount) ...[
+          TextField(controller: nameController, textCapitalization: TextCapitalization.words,
+            decoration: const InputDecoration(labelText: 'Nome completo', prefixIcon: Icon(Icons.person_outline))),
+          const SizedBox(height: 14),
+        ],
+        TextField(controller: emailController, keyboardType: TextInputType.emailAddress, autocorrect: false,
+          decoration: const InputDecoration(labelText: 'E-mail', prefixIcon: Icon(Icons.email_outlined))),
+        const SizedBox(height: 14),
+        TextField(controller: passwordController, obscureText: obscurePassword,
+          decoration: InputDecoration(labelText: 'Senha', prefixIcon: const Icon(Icons.lock_outline),
+            suffixIcon: IconButton(onPressed: () => setState(() => obscurePassword = !obscurePassword),
+              icon: Icon(obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined)))),
+        const SizedBox(height: 22),
+        FilledButton(onPressed: busy ? null : _submit,
+          style: FilledButton.styleFrom(backgroundColor: electric, minimumSize: const Size.fromHeight(52)),
+          child: busy ? const SizedBox(width: 21, height: 21, child: CircularProgressIndicator(strokeWidth: 2))
+            : Text(creatingAccount ? 'Criar conta' : 'Entrar')),
+        const SizedBox(height: 12),
+        TextButton(onPressed: busy ? null : () => setState(() => creatingAccount = !creatingAccount),
+          child: Text(creatingAccount ? 'Já tenho uma conta · Entrar' : 'Ainda não tenho conta · Cadastrar')),
+      ])),
     );
+  }
+}
+
+class AdminPanelPage extends StatefulWidget {
+  const AdminPanelPage({super.key});
+  @override
+  State<AdminPanelPage> createState() => _AdminPanelPageState();
+}
+
+class _AdminPanelPageState extends State<AdminPanelPage> {
+  bool loading = true;
+  bool authorized = false;
+  String? errorMessage;
+  List<Map<String, dynamic>> pendingEvents = [];
+  final Set<String> processing = {};
+
+  @override
+  void initState() { super.initState(); _loadPendingEvents(); }
+
+  Future<void> _loadPendingEvents() async {
+    if (!supabaseConfigured) return;
+    setState(() { loading = true; errorMessage = null; });
+    try {
+      final client = Supabase.instance.client;
+      final current = client.auth.currentUser;
+      if (current == null) {
+        authorized = false; pendingEvents = [];
+      } else {
+        final profile = await client.from('profiles').select('role').eq('id', current.id).maybeSingle();
+        authorized = profile?['role'] == 'admin';
+        if (authorized) {
+          final rows = await client.from('imported_events')
+            .select('id, provider, name, description, source_url, city, state_code, starts_at, review_status, imported_at')
+            .eq('review_status', 'pending').order('imported_at', ascending: false);
+          pendingEvents = List<Map<String, dynamic>>.from(rows);
+        } else { pendingEvents = []; }
+      }
+    } catch (error) { errorMessage = error.toString(); }
+    finally { if (mounted) setState(() => loading = false); }
+  }
+
+  Future<void> _reviewEvent(Map<String, dynamic> event, String decision) async {
+    final id = event['id'].toString();
+    setState(() => processing.add(id));
+    try {
+      final client = Supabase.instance.client;
+      await client.from('imported_events').update({
+        'review_status': decision,
+        'reviewed_by': client.auth.currentUser!.id,
+        'reviewed_at': DateTime.now().toUtc().toIso8601String(),
+      }).eq('id', id);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(decision == 'approved' ? 'Registro aprovado para a próxima etapa de validação.' : 'Registro rejeitado.')));
+      await _loadPendingEvents();
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Falha ao revisar: $error')));
+    } finally { if (mounted) setState(() => processing.remove(id)); }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Painel administrativo'), backgroundColor: ink),
+      body: loading ? const Center(child: CircularProgressIndicator())
+        : !authorized ? const Center(child: Padding(padding: EdgeInsets.all(28),
+            child: Text('Acesso restrito. Esta conta não possui permissão de administrador.',
+              textAlign: TextAlign.center, style: TextStyle(color: muted))))
+        : RefreshIndicator(onRefresh: _loadPendingEvents, child: ListView(
+            padding: const EdgeInsets.all(18),
+            children: [
+              Container(padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xFF153D83), Color(0xFF1765C9)]),
+                  borderRadius: BorderRadius.circular(18)),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Text('CENTRAL DE CONTROLE', style: TextStyle(fontSize: 10, letterSpacing: 1.8,
+                    fontWeight: FontWeight.bold, color: Color(0xFFB9D7FF))),
+                  const SizedBox(height: 8),
+                  const Text('Revisão de eventos', style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 5),
+                  Text(pendingEvents.length.toString() + ' registro(s) aguardando análise',
+                    style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                ])),
+              const SizedBox(height: 20),
+              if (errorMessage != null)
+                Text('Erro ao carregar: $errorMessage', style: const TextStyle(color: Colors.redAccent))
+              else if (pendingEvents.isEmpty)
+                const Padding(padding: EdgeInsets.only(top: 55),
+                  child: Column(children: [
+                    Icon(Icons.task_alt_rounded, color: Color(0xFF70AEFF), size: 48),
+                    SizedBox(height: 12),
+                    Text('Tudo em dia', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                    SizedBox(height: 6),
+                    Text('Não há eventos importados aguardando revisão.', textAlign: TextAlign.center,
+                      style: TextStyle(color: muted, fontSize: 12)),
+                  ]))
+              else
+                ...pendingEvents.map(_buildEventCard),
+              const SizedBox(height: 22),
+              const Text('Aprovar aqui não publica o evento nem autoriza venda. A publicação exige autorização documentada e uma etapa própria de validação.',
+                style: TextStyle(color: muted, fontSize: 11, height: 1.5)),
+            ],
+          )),
+    );
+  }
+
+  Widget _buildEventCard(Map<String, dynamic> event) {
+    final id = event['id'].toString();
+    final busy = processing.contains(id);
+    final place = [event['city'], event['state_code']].where((v) => v != null && v.toString().isNotEmpty).join(' / ');
+    final date = event['starts_at'] == null ? 'Data não informada'
+      : DateTime.tryParse(event['starts_at'].toString())?.toLocal().toString() ?? 'Data não informada';
+    return Container(margin: const EdgeInsets.only(bottom: 13), padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(17),
+        border: Border.all(color: Colors.white.withValues(alpha: .06))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text((event['provider'] ?? 'Fonte').toString().toUpperCase(),
+          style: const TextStyle(color: Color(0xFF79B5FF), fontSize: 9, letterSpacing: 1.4, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 7),
+        Text((event['name'] ?? 'Evento sem nome').toString(), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 7),
+        Text('$place · $date', style: const TextStyle(color: muted, fontSize: 11)),
+        if ((event['description'] ?? '').toString().isNotEmpty) ...[
+          const SizedBox(height: 9),
+          Text(event['description'].toString(), maxLines: 4, overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: muted, fontSize: 11, height: 1.4)),
+        ],
+        if ((event['source_url'] ?? '').toString().isNotEmpty)
+          Align(alignment: Alignment.centerLeft, child: TextButton.icon(
+            onPressed: () async {
+              final uri = Uri.tryParse(event['source_url'].toString());
+              if (uri != null && await canLaunchUrl(uri)) await launchUrl(uri, mode: LaunchMode.externalApplication);
+            },
+            icon: const Icon(Icons.open_in_new_rounded, size: 15), label: const Text('Abrir fonte'))),
+        const SizedBox(height: 5),
+        Row(children: [
+          Expanded(child: OutlinedButton(onPressed: busy ? null : () => _reviewEvent(event, 'rejected'),
+            child: const Text('Rejeitar'))),
+          const SizedBox(width: 10),
+          Expanded(child: FilledButton(onPressed: busy ? null : () => _reviewEvent(event, 'approved'),
+            style: FilledButton.styleFrom(backgroundColor: electric),
+            child: busy ? const SizedBox(width: 17, height: 17, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Text('Aprovar registro'))),
+        ]),
+      ]));
   }
 }
 
