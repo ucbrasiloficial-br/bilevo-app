@@ -860,14 +860,13 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
                   const SizedBox(height: 5),
                   Text(pendingEvents.length.toString() + ' evento(s) aguardando revisão',
                     style: const TextStyle(color: Colors.white70, fontSize: 12)),
-                ])),
-              const SizedBox(height: 14),
-              Wrap(spacing: 9, runSpacing: 9, children: [
-                _adminMetric('Organizadores pendentes', pendingOrganizers, Icons.business_outlined),
-                _adminMetric('Eventos publicados', publishedEvents, Icons.event_available_outlined),
-                _adminMetric('Fontes ativas', enabledSources, Icons.rss_feed_rounded),
-                _adminMetric('Eventos para revisar', pendingEvents.length, Icons.fact_check_outlined),
-              ]),
+                  const SizedBox(height: 14),
+                  Wrap(spacing: 9, runSpacing: 9, children: [
+                    _adminMetric('Organizadores pendentes', pendingOrganizers, Icons.business_outlined),
+                    _adminMetric('Eventos publicados', publishedEvents, Icons.event_available_outlined),
+                    _adminMetric('Fontes ativas', enabledSources, Icons.rss_feed_rounded),
+                    _adminMetric('Eventos para revisar', pendingEvents.length, Icons.fact_check_outlined),
+                  ]),
                 ])),
               const SizedBox(height: 20),
               if (errorMessage != null)
