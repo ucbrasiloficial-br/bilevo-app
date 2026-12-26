@@ -785,6 +785,7 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
   String? errorMessage;
   List<Map<String, dynamic>> pendingEvents = [];
   int pendingOrganizers = 0;
+  List<Map<String, dynamic>> organizerQueue = [];
   int publishedEvents = 0;
   int enabledSources = 0;
   final Set<String> processing = {};
@@ -808,16 +809,33 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
             .select('id, provider, name, description, source_url, city, state_code, starts_at, review_status, imported_at')
             .eq('review_status', 'pending').order('imported_at', ascending: false);
           pendingEvents = List<Map<String, dynamic>>.from(rows);
-          final organizerRows = await client.from('organizers').select('id').eq('verification_status', 'pending');
-          pendingOrganizers = organizerRows.length;
+          final organizerRows = await client.from('organizers')
+            .select('id, legal_name, display_name, contact_email, verification_status, created_at')
+            .eq('verification_status', 'pending').order('created_at', ascending: false);
+          organizerQueue = List<Map<String, dynamic>>.from(organizerRows);
+          pendingOrganizers = organizerQueue.length;
           final publishedRows = await client.from('events').select('id').eq('status', 'published');
           publishedEvents = publishedRows.length;
           final sourceRows = await client.from('event_sources').select('id').eq('enabled', true);
           enabledSources = sourceRows.length;
-        } else { pendingEvents = []; pendingOrganizers = 0; publishedEvents = 0; enabledSources = 0; }
+        } else { pendingEvents = []; organizerQueue = []; pendingOrganizers = 0; publishedEvents = 0; enabledSources = 0; }
       }
     } catch (error) { errorMessage = error.toString(); }
     finally { if (mounted) setState(() => loading = false); }
+  }
+
+  Future<void> _reviewOrganizer(Map<String, dynamic> organizer, String decision) async {
+    final id = organizer['id'].toString();
+    setState(() => processing.add(id));
+    try {
+      await Supabase.instance.client.from('organizers')
+        .update({'verification_status': decision}).eq('id', id);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(decision == 'approved' ? 'Cadastro do organizador aprovado.' : 'Cadastro do organizador rejeitado.')));
+      await _loadPendingEvents();
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Falha ao revisar organizador: $error')));
+    } finally { if (mounted) setState(() => processing.remove(id)); }
   }
 
   Future<void> _reviewEvent(Map<String, dynamic> event, String decision) async {
@@ -869,6 +887,15 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
                   ]),
                 ])),
               const SizedBox(height: 20),
+              const SectionHeading(title: 'Organizadores aguardando análise'),
+              const SizedBox(height: 10),
+              if (organizerQueue.isEmpty)
+                const Text('Nenhum cadastro de organizador pendente.', style: TextStyle(color: muted, fontSize: 12))
+              else
+                ...organizerQueue.map(_buildOrganizerCard),
+              const SizedBox(height: 22),
+              const SectionHeading(title: 'Eventos aguardando revisão'),
+              const SizedBox(height: 10),
               if (errorMessage != null)
                 Text('Erro ao carregar: $errorMessage', style: const TextStyle(color: Colors.redAccent))
               else if (pendingEvents.isEmpty)
@@ -903,6 +930,33 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
         Text(value.toString(), style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w800)),
         const SizedBox(height: 3),
         Text(label, style: const TextStyle(color: muted, fontSize: 10)),
+      ]),
+    );
+  }
+
+  Widget _buildOrganizerCard(Map<String, dynamic> organizer) {
+    final id = organizer['id'].toString();
+    final busy = processing.contains(id);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 11),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(15),
+        border: Border.all(color: Colors.white.withValues(alpha: .06))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text((organizer['display_name'] ?? organizer['legal_name'] ?? 'Organizador').toString(),
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+        const SizedBox(height: 5),
+        Text((organizer['legal_name'] ?? '').toString(), style: const TextStyle(color: muted, fontSize: 11)),
+        Text((organizer['contact_email'] ?? '').toString(), style: const TextStyle(color: muted, fontSize: 11)),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(child: OutlinedButton(onPressed: busy ? null : () => _reviewOrganizer(organizer, 'rejected'),
+            child: const Text('Rejeitar'))),
+          const SizedBox(width: 9),
+          Expanded(child: FilledButton(onPressed: busy ? null : () => _reviewOrganizer(organizer, 'approved'),
+            style: FilledButton.styleFrom(backgroundColor: electric),
+            child: const Text('Aprovar cadastro'))),
+        ]),
       ]),
     );
   }
