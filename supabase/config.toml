@@ -1,0 +1,7 @@
+project_id = "bilevo"
+
+[functions.import-ticketmaster]
+verify_jwt = true
+
+[functions.create-checkout]
+verify_jwt = true
