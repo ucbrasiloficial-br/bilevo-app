@@ -172,6 +172,13 @@ create index tickets_owner_idx on public.tickets(owner_id, issued_at desc);
 create index orders_customer_idx on public.orders(customer_id, created_at desc);
 create index payouts_status_idx on public.organizer_payouts(status, created_at desc);
 
+create or replace function public.current_app_role()
+returns public.app_role language sql stable security definer
+set search_path = public
+as $
+  select role from public.profiles where id = auth.uid();
+$;
+
 create or replace function public.is_admin()
 returns boolean language sql stable security definer
 set search_path = public
@@ -202,7 +209,7 @@ alter table public.organizer_payouts enable row level security;
 create policy "profiles read own or admin" on public.profiles for select
 using (id = auth.uid() or public.is_admin());
 create policy "profiles update own basic fields" on public.profiles for update
-using (id = auth.uid()) with check (id = auth.uid() and role = (select p.role from public.profiles p where p.id = auth.uid()));
+using (id = auth.uid()) with check (id = auth.uid() and role = public.current_app_role());
 
 create policy "organizers read owner or admin" on public.organizers for select
 using (owner_id = auth.uid() or public.is_admin());
@@ -223,9 +230,12 @@ with check (public.is_admin() or (status in ('draft','pending_review') and exist
 
 create policy "published ticket types visible" on public.ticket_types for select
 using (exists(select 1 from public.events e where e.id = event_id and e.status = 'published') or public.is_admin());
-create policy "organizer manages ticket types" on public.ticket_types for all
-using (public.is_admin() or exists(select 1 from public.events e join public.organizers o on o.id=e.organizer_id where e.id=event_id and o.owner_id=auth.uid()))
+create policy "organizer creates ticket types" on public.ticket_types for insert
 with check (public.is_admin() or exists(select 1 from public.events e join public.organizers o on o.id=e.organizer_id where e.id=event_id and o.owner_id=auth.uid()));
+create policy "admin updates ticket inventory" on public.ticket_types for update
+using (public.is_admin()) with check (public.is_admin());
+create policy "organizer deletes own ticket types" on public.ticket_types for delete
+using (public.is_admin() or exists(select 1 from public.events e join public.organizers o on o.id=e.organizer_id where e.id=event_id and o.owner_id=auth.uid()));
 
 create policy "imported events admin only" on public.imported_events for all
 using (public.is_admin()) with check (public.is_admin());
