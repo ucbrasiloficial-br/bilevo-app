@@ -1146,9 +1146,17 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
       final locations = diagnostics['location_matches'] ?? 0;
       final dates = diagnostics['date_matches'] ?? 0;
       final matching = payload is Map ? (payload['items_matching'] ?? 0) : 0;
+      final dateSamples = diagnostics['date_samples'] is List
+          ? diagnostics['date_samples'] as List
+          : const [];
+      final firstDateSample = dateSamples.isNotEmpty && dateSamples.first is Map
+          ? Map<String, dynamic>.from(dateSamples.first as Map)
+          : <String, dynamic>{};
+      final rawStart = 'início: ${firstDateSample['starts_on'] ?? 'n/d'} / ${firstDateSample['starts_at'] ?? 'n/d'}';
+      final rawFields = firstDateSample['occurrence_fields']?.toString() ?? 'campos indisponíveis';
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        duration: const Duration(seconds: 18),
-        content: Text('Mapa da Cultura: $seen eventos consultados; $occurrences ocorrências; $locations em Manaus; $dates dentro do período; $matching compatíveis; $saved salvos.'),
+        duration: const Duration(seconds: 25),
+        content: Text('Mapa da Cultura: $seen eventos; $occurrences ocorrências; $locations em Manaus; $dates no período; $matching compatíveis; $saved salvos. Amostra: $rawStart. Campos: $rawFields'),
       ));
       await _loadPendingEvents();
     } catch (error) {
