@@ -32,7 +32,7 @@ Deno.serve(async (req) => {
     .select("role").eq("id", userData.user.id).maybeSingle();
   if (profile?.role !== "admin") return json({ error: "Admin access required" }, 403);
 
-  let body: { cities?: string[]; city?: string; page?: number } = {};
+  let body: { cities?: string[]; city?: string; pages?: number } = {};
   try { body = await req.json(); } catch { /* defaults */ }
 
   const cityStates: Record<string, string> = {
@@ -53,7 +53,7 @@ Deno.serve(async (req) => {
     .filter((value) => Object.hasOwn(cityStates, value)))].slice(0, 10);
   if (!cities.length) return json({ error: "No supported Brazilian cities were supplied." }, 400);
 
-  const requestedPages = Math.max(1, Math.min(Number(body.page ?? 0) + 1, 2));
+  const requestedPages = Math.max(1, Math.min(Number(body.pages ?? 2), 2));
   let totalSeen = 0;
   let totalImported = 0;
   const byCity: Array<{ city: string; items_seen: number; imported: number }> = [];
