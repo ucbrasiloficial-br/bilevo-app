@@ -42,5 +42,7 @@ jobs:
           supabase functions deploy sync-mapa-cultura --project-ref "$SUPABASE_PROJECT_REF" --yes
           supabase functions deploy import-ticketmaster --project-ref "$SUPABASE_PROJECT_REF" --yes
           supabase functions deploy create-checkout --project-ref "$SUPABASE_PROJECT_REF" --yes
+          supabase functions deploy create-pix-payment --project-ref "$SUPABASE_PROJECT_REF" --yes
+          supabase functions deploy get-order-status --project-ref "$SUPABASE_PROJECT_REF" --yes
           supabase functions deploy mercadopago-webhook --project-ref "$SUPABASE_PROJECT_REF" --no-verify-jwt --yes
           supabase functions deploy checkout-return --project-ref "$SUPABASE_PROJECT_REF" --no-verify-jwt --yes
