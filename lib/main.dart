@@ -676,18 +676,202 @@ class _ProfilePageState extends State<ProfilePage> {
       const ProfileOption(icon: Icons.receipt_long_outlined, title: 'Histórico de compras'),
       const ProfileOption(icon: Icons.favorite_border_rounded, title: 'Eventos favoritos'),
       const ProfileOption(icon: Icons.help_outline_rounded, title: 'Ajuda e suporte'),
-      const ProfileOption(icon: Icons.business_center_outlined, title: 'Quero organizar eventos'),
+      ProfileOption(
+        icon: Icons.business_center_outlined,
+        title: 'Quero organizar eventos',
+        onTap: signedIn
+          ? () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const OrganizerCenterPage()))
+          : _openAuthentication,
+      ),
       const SizedBox(height: 20),
       const Text('Versão 1.0.0 • BILEVO', textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 10)),
     ]));
   }
 }
 
+class OrganizerCenterPage extends StatefulWidget {
+  const OrganizerCenterPage({super.key});
+  @override
+  State<OrganizerCenterPage> createState() => _OrganizerCenterPageState();
+}
+
+class _OrganizerCenterPageState extends State<OrganizerCenterPage> {
+  bool loading = true;
+  bool saving = false;
+  Map<String, dynamic>? organizer;
+  String? loadError;
+  final legalName = TextEditingController();
+  final displayName = TextEditingController();
+  final contactEmail = TextEditingController();
+  final eventTitle = TextEditingController();
+  final eventDescription = TextEditingController();
+  final eventCategory = TextEditingController(text: 'CULTURA');
+  final venueName = TextEditingController();
+  final address = TextEditingController();
+  final city = TextEditingController(text: 'Manaus');
+  final stateCode = TextEditingController(text: 'AM');
+  final startsAt = TextEditingController();
+  final sourceUrl = TextEditingController();
+
+  @override
+  void initState() { super.initState(); _loadOrganizer(); }
+
+  @override
+  void dispose() {
+    legalName.dispose(); displayName.dispose(); contactEmail.dispose();
+    eventTitle.dispose(); eventDescription.dispose(); eventCategory.dispose();
+    venueName.dispose(); address.dispose(); city.dispose(); stateCode.dispose();
+    startsAt.dispose(); sourceUrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadOrganizer() async {
+    try {
+      final user = Supabase.instance.client.auth.currentUser;
+      if (user == null) throw Exception('Entre na sua conta para continuar.');
+      final row = await Supabase.instance.client.from('organizers')
+        .select('id, legal_name, display_name, contact_email, verification_status')
+        .eq('owner_id', user.id).maybeSingle();
+      if (mounted) setState(() { organizer = row == null ? null : Map<String, dynamic>.from(row); loading = false; });
+    } catch (e) {
+      if (mounted) setState(() { loadError = e.toString(); loading = false; });
+    }
+  }
+
+  Future<void> _requestOrganizer() async {
+    if (legalName.text.trim().isEmpty || displayName.text.trim().isEmpty || contactEmail.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Preencha nome da organização, nome público e e-mail.')));
+      return;
+    }
+    setState(() => saving = true);
+    try {
+      await Supabase.instance.client.from('organizers').insert({
+        'owner_id': Supabase.instance.client.auth.currentUser!.id,
+        'legal_name': legalName.text.trim(),
+        'display_name': displayName.text.trim(),
+        'contact_email': contactEmail.text.trim(),
+        'verification_status': 'pending',
+      });
+      await _loadOrganizer();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Solicitação enviada para análise.')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Não foi possível enviar: $e')));
+    } finally { if (mounted) setState(() => saving = false); }
+  }
+
+  Future<void> _submitEvent() async {
+    final start = DateTime.tryParse(startsAt.text.trim());
+    if (eventTitle.text.trim().isEmpty || venueName.text.trim().isEmpty ||
+        city.text.trim().isEmpty || stateCode.text.trim().isEmpty || start == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Preencha título, local, cidade, UF e data no formato AAAA-MM-DD HH:MM.')));
+      return;
+    }
+    setState(() => saving = true);
+    try {
+      final client = Supabase.instance.client;
+      final created = await client.from('events').insert({
+        'organizer_id': organizer!['id'],
+        'title': eventTitle.text.trim(),
+        'description': eventDescription.text.trim(),
+        'category': eventCategory.text.trim().isEmpty ? 'EVENTO' : eventCategory.text.trim(),
+        'venue_name': venueName.text.trim(),
+        'address': address.text.trim().isEmpty ? null : address.text.trim(),
+        'city': city.text.trim(),
+        'state_code': stateCode.text.trim().toUpperCase(),
+        'starts_at': start.toUtc().toIso8601String(),
+        'terms_url': sourceUrl.text.trim().isEmpty ? null : sourceUrl.text.trim(),
+        'status': 'draft',
+      }).select('id').single();
+      await client.from('events').update({'status': 'pending_review'}).eq('id', created['id']);
+      if (mounted) {
+        eventTitle.clear(); eventDescription.clear(); venueName.clear(); address.clear();
+        startsAt.clear(); sourceUrl.clear();
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Evento enviado para revisão administrativa.')));
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Falha ao enviar evento: $e')));
+    } finally { if (mounted) setState(() => saving = false); }
+  }
+
+  Widget _field(TextEditingController controller, String label, {int lines = 1, TextInputType? keyboard}) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: TextField(controller: controller, maxLines: lines, keyboardType: keyboard,
+        decoration: InputDecoration(labelText: label, filled: true, fillColor: panel,
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final status = (organizer?['verification_status'] ?? '').toString();
+    return Scaffold(
+      appBar: AppBar(title: const Text('Área do organizador'), backgroundColor: ink),
+      body: loading ? const Center(child: CircularProgressIndicator())
+        : loadError != null ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(loadError!, textAlign: TextAlign.center)))
+        : ListView(padding: const EdgeInsets.all(20), children: [
+          Container(padding: const EdgeInsets.all(18), decoration: BoxDecoration(
+            gradient: const LinearGradient(colors: [Color(0xFF153D83), Color(0xFF1765C9)]),
+            borderRadius: BorderRadius.circular(18)),
+            child: const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('BILEVO PARA ORGANIZADORES', style: TextStyle(color: Colors.white70, letterSpacing: 1.4, fontSize: 10, fontWeight: FontWeight.bold)),
+              SizedBox(height: 8),
+              Text('Publique seus eventos', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
+              SizedBox(height: 6),
+              Text('Cadastre a organização e envie eventos para revisão. A publicação só acontece após validação.', style: TextStyle(color: Colors.white70, height: 1.4)),
+            ])),
+          const SizedBox(height: 18),
+          if (organizer == null) ...[
+            const Text('Cadastro da organização', style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            _field(legalName, 'Nome legal da organização'),
+            _field(displayName, 'Nome público / marca'),
+            _field(contactEmail, 'E-mail de contato', keyboard: TextInputType.emailAddress),
+            const Text('A solicitação ficará pendente até a equipe BILEVO verificar a organização.', style: TextStyle(color: muted, fontSize: 11)),
+            const SizedBox(height: 12),
+            FilledButton(onPressed: saving ? null : _requestOrganizer,
+              style: FilledButton.styleFrom(backgroundColor: electric, minimumSize: const Size.fromHeight(50)),
+              child: Text(saving ? 'Enviando...' : 'Solicitar acesso de organizador')),
+          ] else if (status == 'pending') ...[
+            const Icon(Icons.hourglass_top_rounded, size: 48, color: Color(0xFFFFC66D)),
+            const SizedBox(height: 12),
+            const Text('Cadastro em análise', textAlign: TextAlign.center, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+            const Text('Assim que a organização for validada, esta área liberará o envio de eventos.', textAlign: TextAlign.center, style: TextStyle(color: muted)),
+            const SizedBox(height: 12),
+            OutlinedButton(onPressed: _loadOrganizer, child: const Text('Atualizar situação')),
+          ] else if (status != 'approved') ...[
+            const Text('Cadastro não aprovado. Entre em contato com o suporte para corrigir os dados.', style: TextStyle(color: muted)),
+            OutlinedButton(onPressed: _loadOrganizer, child: const Text('Atualizar situação')),
+          ] else ...[
+            const Text('Novo evento', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 6),
+            const Text('Os dados serão enviados como rascunho para revisão. Não há venda de ingressos ou cobrança nesta etapa.', style: TextStyle(color: muted, fontSize: 11)),
+            const SizedBox(height: 12),
+            _field(eventTitle, 'Nome do evento'),
+            _field(eventDescription, 'Descrição', lines: 4),
+            _field(eventCategory, 'Categoria'),
+            _field(venueName, 'Local / espaço'),
+            _field(address, 'Endereço (opcional)'),
+            _field(city, 'Cidade'),
+            _field(stateCode, 'UF'),
+            _field(startsAt, 'Data e hora (AAAA-MM-DD HH:MM)'),
+            _field(sourceUrl, 'Site oficial / autorização (URL, opcional)', keyboard: TextInputType.url),
+            FilledButton.icon(onPressed: saving ? null : _submitEvent,
+              icon: const Icon(Icons.send_rounded),
+              label: Text(saving ? 'Enviando...' : 'Enviar evento para revisão'),
+              style: FilledButton.styleFrom(backgroundColor: electric, minimumSize: const Size.fromHeight(50))),
+          ],
+        ]),
+    );
+  }
+}
+
 class ProfileOption extends StatelessWidget {
   final IconData icon;
   final String title;
+  final VoidCallback? onTap;
 
-  const ProfileOption({super.key, required this.icon, required this.title});
+  const ProfileOption({super.key, required this.icon, required this.title, this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -696,7 +880,7 @@ class ProfileOption extends StatelessWidget {
       leading: Icon(icon, color: const Color(0xFF80B7FF)),
       title: Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
       trailing: const Icon(Icons.chevron_right_rounded, color: muted),
-      onTap: () {
+      onTap: onTap ?? () {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Esta função será disponibilizada em uma próxima atualização.')),
         );
