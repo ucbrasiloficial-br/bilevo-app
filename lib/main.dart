@@ -1337,6 +1337,65 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
     );
   }
 
+  Future<void> _editEventImage(Map<String, dynamic> event) async {
+    final controller = TextEditingController(text: (event['image_url'] ?? '').toString());
+    final formKey = GlobalKey<FormState>();
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: panel,
+        title: const Text('Imagem do evento'),
+        content: Form(
+          key: formKey,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextFormField(
+              controller: controller,
+              keyboardType: TextInputType.url,
+              decoration: const InputDecoration(labelText: 'URL HTTPS da imagem'),
+              validator: (value) {
+                final uri = Uri.tryParse((value ?? '').trim());
+                if ((value ?? '').trim().isEmpty) return null;
+                return uri == null || uri.scheme != 'https' || uri.host.isEmpty
+                    ? 'Informe uma URL HTTPS válida.' : null;
+              },
+            ),
+            const SizedBox(height: 8),
+            const Text('Use uma arte própria ou uma imagem cuja utilização esteja autorizada. Deixe vazio para remover a imagem.',
+              style: TextStyle(color: muted, fontSize: 11)),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancelar')),
+          FilledButton(onPressed: () {
+            if (formKey.currentState!.validate()) Navigator.pop(dialogContext, true);
+          }, child: const Text('Salvar imagem')),
+        ],
+      ),
+    );
+    if (saved != true) { controller.dispose(); return; }
+    final id = event['id'].toString();
+    setState(() => processing.add(id));
+    try {
+      final value = controller.text.trim();
+      await Supabase.instance.client.from('imported_events')
+        .update({'image_url': value.isEmpty ? null : value}).eq('id', id);
+      event['image_url'] = value.isEmpty ? null : value;
+      if (mounted) {
+        setState(() {});
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Imagem do evento atualizada.')),
+        );
+      }
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Não foi possível salvar a imagem: $error')),
+      );
+    } finally {
+      controller.dispose();
+      if (mounted) setState(() => processing.remove(id));
+    }
+  }
+
   Future<void> _reviewEvent(Map<String, dynamic> event, String decision) async {
     final id = event['id'].toString();
     setState(() => processing.add(id));
@@ -1636,6 +1695,34 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
       decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(17),
         border: Border.all(color: Colors.white.withValues(alpha: .06))),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if ((event['image_url'] ?? '').toString().startsWith('https://')) ...[
+          ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Image.network(
+              event['image_url'].toString(),
+              width: double.infinity,
+              height: 180,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => Container(
+                height: 100, color: panel2,
+                alignment: Alignment.center,
+                child: const Text('Não foi possível carregar a imagem', style: TextStyle(color: muted, fontSize: 11)),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ] else ...[
+          Container(
+            height: 92, width: double.infinity,
+            decoration: BoxDecoration(color: panel2, borderRadius: BorderRadius.circular(12)),
+            child: const Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+              Icon(Icons.image_outlined, color: muted, size: 28),
+              SizedBox(height: 5),
+              Text('Evento sem imagem', style: TextStyle(color: muted, fontSize: 11)),
+            ]),
+          ),
+          const SizedBox(height: 10),
+        ],
         Text((event['provider'] ?? 'Fonte').toString().toUpperCase(),
           style: const TextStyle(color: Color(0xFF79B5FF), fontSize: 9, letterSpacing: 1.4, fontWeight: FontWeight.bold)),
         const SizedBox(height: 7),
@@ -1655,6 +1742,11 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
             },
             icon: const Icon(Icons.open_in_new_rounded, size: 15), label: const Text('Abrir fonte'))),
         const SizedBox(height: 5),
+        SizedBox(width: double.infinity, child: OutlinedButton.icon(
+          onPressed: busy ? null : () => _editEventImage(event),
+          icon: const Icon(Icons.add_photo_alternate_outlined, size: 17),
+          label: Text((event['image_url'] ?? '').toString().isEmpty ? 'Adicionar imagem' : 'Alterar imagem'),
+        )),
         Row(children: [
           Expanded(child: OutlinedButton(onPressed: busy ? null : () => _reviewEvent(event, 'rejected'),
             child: const Text('Rejeitar'))),
