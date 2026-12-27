@@ -42,7 +42,7 @@ Deno.serve(async (req) => {
     page: String(page),
     sort: "date,asc",
   });
-  if (body.city?.trim()) params.set("city", body.city.trim().slice(0, 80));
+  params.set("city", (body.city?.trim() || "Manaus").slice(0, 80));
 
   const response = await fetch(`https://app.ticketmaster.com/discovery/v2/events.json?${params}`);
   if (!response.ok) return json({ error: "Event source request failed", sourceStatus: response.status }, 502);
@@ -85,9 +85,11 @@ Deno.serve(async (req) => {
     provider: "Ticketmaster Discovery API",
     country: "BR",
     imported,
+    items_seen: sourceEvents.length,
+    city: body.city?.trim() || "Manaus",
     page,
     totalPages: payload?.page?.totalPages ?? 0,
-    note: "Imported events are pending review and are not automatically authorized for ticket sales.",
+    note: "Eventos importados para revisão editorial; nenhum ingresso ou pagamento é criado.",
   });
 });
 
