@@ -787,6 +787,7 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
   int pendingOrganizers = 0;
   List<Map<String, dynamic>> organizerQueue = [];
   int publishedEvents = 0;
+  int publicDiscoveryCount = 0;
   int enabledSources = 0;
   List<Map<String, dynamic>> sources = [];
   List<Map<String, dynamic>> recentImportRuns = [];
@@ -818,6 +819,8 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
           pendingOrganizers = organizerQueue.length;
           final publishedRows = await client.from('events').select('id').eq('status', 'published');
           publishedEvents = publishedRows.length;
+          final discoveryRows = await client.from('public_event_discoveries').select('id').eq('active', true);
+          publicDiscoveryCount = discoveryRows.length;
           final sourceRows = await client.from('event_sources')
             .select('id, name, source_type, feed_url, city, state_code, enabled, requires_review, last_synced_at, last_sync_status')
             .order('created_at', ascending: false);
@@ -827,7 +830,7 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
             .select('id, status, items_seen, items_added, items_updated, error_message, started_at, finished_at')
             .order('started_at', ascending: false).limit(5);
           recentImportRuns = List<Map<String, dynamic>>.from(runRows);
-        } else { pendingEvents = []; organizerQueue = []; pendingOrganizers = 0; publishedEvents = 0; enabledSources = 0; sources = []; recentImportRuns = []; }
+        } else { pendingEvents = []; organizerQueue = []; pendingOrganizers = 0; publishedEvents = 0; publicDiscoveryCount = 0; enabledSources = 0; sources = []; recentImportRuns = []; }
       }
     } catch (error) { errorMessage = error.toString(); }
     finally { if (mounted) setState(() => loading = false); }
@@ -1016,19 +1019,22 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
                   Wrap(spacing: 9, runSpacing: 9, children: [
                     _adminMetric('Organizadores pendentes', pendingOrganizers, Icons.business_outlined),
                     _adminMetric('Eventos publicados', publishedEvents, Icons.event_available_outlined),
+                    _adminMetric('Na agenda pública', publicDiscoveryCount, Icons.public_rounded),
                     _adminMetric('Fontes ativas', enabledSources, Icons.rss_feed_rounded),
                     _adminMetric('Eventos para revisar', pendingEvents.length, Icons.fact_check_outlined),
                   ]),
                 ])),
               const SizedBox(height: 22),
               Row(children: [
-                const Expanded(child: SectionHeading(title: 'Fontes de eventos')),
+                const Expanded(child: SectionHeading(title: 'Fontes de importação')),
                 FilledButton.icon(
                   onPressed: _addSource,
                   icon: const Icon(Icons.add, size: 17),
                   label: const Text('Adicionar'),
                   style: FilledButton.styleFrom(backgroundColor: electric)),
               ]),
+              const SizedBox(height: 8),
+              const Text('Feeds RSS/Atom e APIs JSON compatíveis são importados para revisão. Fontes manuais não fazem coleta automática. A agenda pública aparece no contador acima e na área Explorar.', style: TextStyle(color: muted, fontSize: 11, height: 1.45)),
               const SizedBox(height: 8),
               if (sources.isEmpty)
                 const Text('Nenhuma fonte cadastrada. Adicione um feed público e confiável.',
