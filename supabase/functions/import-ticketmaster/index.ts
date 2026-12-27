@@ -32,64 +32,109 @@ Deno.serve(async (req) => {
     .select("role").eq("id", userData.user.id).maybeSingle();
   if (profile?.role !== "admin") return json({ error: "Admin access required" }, 403);
 
-  let body: { city?: string; page?: number } = {};
+  let body: { cities?: string[]; city?: string; page?: number } = {};
   try { body = await req.json(); } catch { /* defaults */ }
-  const page = Math.max(0, Math.min(Number(body.page ?? 0), 4));
-  const params = new URLSearchParams({
-    apikey: apiKey,
-    countryCode: "BR",
-    size: "100",
-    page: String(page),
-    sort: "date,asc",
-  });
-  params.set("city", (body.city?.trim() || "Manaus").slice(0, 80));
 
-  const response = await fetch(`https://app.ticketmaster.com/discovery/v2/events.json?${params}`);
-  if (!response.ok) return json({ error: "Event source request failed", sourceStatus: response.status }, 502);
-  const payload = await response.json();
-  const sourceEvents = payload?._embedded?.events ?? [];
+  const cityStates: Record<string, string> = {
+    "Manaus": "AM",
+    "Brasília": "DF",
+    "São Paulo": "SP",
+    "Rio de Janeiro": "RJ",
+    "Belo Horizonte": "MG",
+    "Fortaleza": "CE",
+    "Recife": "PE",
+    "Salvador": "BA",
+    "Curitiba": "PR",
+    "Porto Alegre": "RS",
+  };
+  const requestedCities = Array.isArray(body.cities) ? body.cities : [body.city ?? "Manaus"];
+  const cities = [...new Set(requestedCities
+    .map((value) => String(value).trim())
+    .filter((value) => Object.hasOwn(cityStates, value)))].slice(0, 10);
+  if (!cities.length) return json({ error: "No supported Brazilian cities were supplied." }, 400);
 
-  const rows = sourceEvents.map((event: Record<string, any>) => {
-    const venue = event?._embedded?.venues?.[0] ?? {};
-    const classification = event?.classifications?.[0] ?? {};
-    const date = event?.dates?.start?.dateTime ?? event?.dates?.start?.localDate ?? null;
-    return {
-      provider: "ticketmaster",
-      provider_event_id: String(event.id),
-      source_url: event.url ?? null,
-      name: String(event.name ?? "Evento sem título").slice(0, 250),
-      description: event.info ?? event.pleaseNote ?? null,
-      image_url: event.images?.find((i: any) => i.ratio === "16_9" && i.url)?.url ?? event.images?.[0]?.url ?? null,
-      category: classification?.segment?.name ?? classification?.genre?.name ?? null,
-      venue_name: venue.name ?? null,
-      city: venue.city?.name ?? null,
-      state_code: venue.state?.stateCode ?? null,
-      starts_at: date && String(date).includes("T") ? new Date(date).toISOString() : null,
-      currency: "BRL",
-      source_payload: event,
-      review_status: "pending",
-    };
-  });
+  const requestedPages = Math.max(1, Math.min(Number(body.page ?? 0) + 1, 2));
+  let totalSeen = 0;
+  let totalImported = 0;
+  const byCity: Array<{ city: string; items_seen: number; imported: number }> = [];
 
-  let imported = 0;
-  if (rows.length) {
-    const { error } = await adminClient.from("imported_events").upsert(rows, {
-      onConflict: "provider,provider_event_id",
-      ignoreDuplicates: false,
-    });
-    if (error) return json({ error: "Could not save imported events" }, 500);
-    imported = rows.length;
+  for (const city of cities) {
+    let citySeen = 0;
+    let cityImported = 0;
+    for (let page = 0; page < requestedPages; page++) {
+      const params = new URLSearchParams({
+        apikey: apiKey,
+        countryCode: "BR",
+        size: "100",
+        page: String(page),
+        sort: "date,asc",
+      });
+      params.set("city", city);
+      const response = await fetch(`https://app.ticketmaster.com/discovery/v2/events.json?${params}`);
+      if (!response.ok) {
+        return json({
+          error: "Event source request failed",
+          sourceStatus: response.status,
+          city,
+          items_seen: totalSeen,
+          imported: totalImported,
+        }, 502);
+      }
+      const payload = await response.json();
+      const sourceEvents = payload?._embedded?.events ?? [];
+      citySeen += sourceEvents.length;
+      totalSeen += sourceEvents.length;
+
+      const rows = sourceEvents
+        .filter((event: Record<string, any>) => {
+          const start = event?.dates?.start?.dateTime ?? event?.dates?.start?.localDate;
+          return Boolean(event?.id && event?.url && start && !event?.ageRestrictions?.legalAgeEnforced);
+        })
+        .map((event: Record<string, any>) => {
+          const venue = event?._embedded?.venues?.[0] ?? {};
+          const classification = event?.classifications?.[0] ?? {};
+          const date = event?.dates?.start?.dateTime ?? event?.dates?.start?.localDate;
+          return {
+            provider: "ticketmaster",
+            provider_event_id: String(event.id),
+            source_url: event.url,
+            name: String(event.name ?? "Evento sem título").slice(0, 250),
+            description: event.info ?? event.pleaseNote ?? null,
+            image_url: event.images?.find((i: any) => i.ratio === "16_9" && i.url)?.url ?? event.images?.[0]?.url ?? null,
+            category: classification?.segment?.name ?? classification?.genre?.name ?? null,
+            venue_name: venue.name ?? null,
+            city: venue.city?.name ?? city,
+            state_code: venue.state?.stateCode ?? cityStates[city],
+            starts_at: String(date).includes("T") ? new Date(date).toISOString() : new Date(`${date}T12:00:00Z`).toISOString(),
+            currency: "BRL",
+            source_payload: { id: event.id, name: event.name, url: event.url, dates: event.dates, venue: venue.name ?? null },
+            review_status: "pending",
+          };
+        });
+
+      if (rows.length) {
+        const { error } = await adminClient.from("imported_events").upsert(rows, {
+          onConflict: "provider,provider_event_id",
+          ignoreDuplicates: false,
+        });
+        if (error) return json({ error: "Could not save imported events", city }, 500);
+        cityImported += rows.length;
+        totalImported += rows.length;
+      }
+      if (page + 1 >= Number(payload?.page?.totalPages ?? 0)) break;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    byCity.push({ city, items_seen: citySeen, imported: cityImported });
   }
 
   return json({
     provider: "Ticketmaster Discovery API",
     country: "BR",
-    imported,
-    items_seen: sourceEvents.length,
-    city: body.city?.trim() || "Manaus",
-    page,
-    totalPages: payload?.page?.totalPages ?? 0,
-    note: "Eventos importados para revisão editorial; nenhum ingresso ou pagamento é criado.",
+    cities,
+    imported: totalImported,
+    items_seen: totalSeen,
+    by_city: byCity,
+    note: "Eventos importados para revisão editorial; nenhum ingresso, estoque ou pagamento é criado.",
   });
 });
 
