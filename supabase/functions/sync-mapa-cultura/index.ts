@@ -174,23 +174,6 @@ function isManausLocation(space: Record<string, unknown>): boolean {
     && lat >= -3.8 && lat <= -2.2 && lon >= -60.8 && lon <= -59.2;
 }
 
-
-  const values: string[] = [];
-  const walk = (value: unknown, key = "") => {
-    if (!value || typeof value !== "object") return;
-    for (const [childKey, childValue] of Object.entries(value as Record<string, unknown>)) {
-      if (/classif|faixa.?etaria|age.?rating/i.test(childKey)) {
-        values.push(typeof childValue === "string" ? childValue : JSON.stringify(childValue));
-      } else if (childValue && typeof childValue === "object") {
-        walk(childValue, childKey);
-      }
-    }
-  };
-  walk(event);
-  if (!values.length) return false;
-  return values.every((value) => /^(livre|classifica[cç][aã]o\s*livre|L)$/i.test(value.trim()));
-}
-
 function reply(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), {
     status, headers: { ...corsHeaders, "Content-Type": "application/json" },
