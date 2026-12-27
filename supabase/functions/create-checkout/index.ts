@@ -34,6 +34,8 @@ Deno.serve(async(req)=>{
   if(!preferenceResponse.ok){await admin.rpc("bilevo_mark_order_failed",{p_order_id:order.order_id,p_status:"cancelled",p_payment_id:null});return reply({error:preference.message??"Erro ao criar checkout no Mercado Pago."},502);}
   await admin.from("payment_transactions").insert({order_id:order.order_id,provider:"mercado_pago",provider_preference_id:preference.id,status:"pending",amount_cents:order.total_cents,currency:"BRL",checkout_url:preference.init_point,provider_payload:{preference_id:preference.id}});
   await admin.from("orders").update({checkout_reference:preference.id,payment_status:"pending"}).eq("id",order.order_id);
-  return reply({status:"pending",order_id:order.order_id,checkout_url:preference.init_point,sandbox_checkout_url:preference.sandbox_init_point??null});
+  const checkoutUrl=token.startsWith("TEST-")?(preference.sandbox_init_point??preference.init_point):preference.init_point;
+  if(!checkoutUrl){await admin.rpc("bilevo_mark_order_failed",{p_order_id:order.order_id,p_status:"cancelled",p_payment_id:null});return reply({error:"O Mercado Pago não retornou um link de pagamento."},502);}
+  return reply({status:"pending",order_id:order.order_id,checkout_url:checkoutUrl,sandbox_checkout_url:preference.sandbox_init_point??null});
  }catch(e){return reply({error:e instanceof Error?e.message:"Erro interno."},500);}
 });
