@@ -1075,7 +1075,7 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
                 style: FilledButton.styleFrom(backgroundColor: electric),
               )),
               const SizedBox(height: 8),
-              const Text('Consulta eventos culturais públicos do Mapa da Cultura. Só entram registros com classificação etária explicitamente livre e local em Manaus. A agenda é informativa; ingressos e disponibilidade são confirmados na fonte.', style: TextStyle(color: muted, fontSize: 11, height: 1.45)),
+              const Text('Consulta eventos culturais públicos do Mapa da Cultura com ocorrência localizada em Manaus. A classificação etária, entrada e disponibilidade devem ser confirmadas na fonte original. A agenda é informativa; o BILEVO não vende ingressos desses registros.', style: TextStyle(color: muted, fontSize: 11, height: 1.45)),
               const SizedBox(height: 12),
               if (sources.isEmpty)
                 const Text('Nenhuma fonte cadastrada. Adicione um feed público e confiável.',
