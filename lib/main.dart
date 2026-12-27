@@ -758,6 +758,28 @@ class _OrganizerCenterPageState extends State<OrganizerCenterPage> {
     } finally { if (mounted) setState(() => saving = false); }
   }
 
+  Future<void> _pickEventDateTime() async {
+    final now = DateTime.now();
+    final initial = DateTime.tryParse(startsAt.text.trim()) ?? now.add(const Duration(days: 7));
+    final date = await showDatePicker(
+      context: context,
+      initialDate: initial.isBefore(now) ? now : initial,
+      firstDate: DateTime(now.year, now.month, now.day),
+      lastDate: DateTime(now.year + 5),
+      helpText: 'Data do evento',
+    );
+    if (date == null || !mounted) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(initial),
+      helpText: 'Horário de início',
+    );
+    if (time == null || !mounted) return;
+    final chosen = DateTime(date.year, date.month, date.day, time.hour, time.minute);
+    final formatted = '${chosen.year.toString().padLeft(4, '0')}-${chosen.month.toString().padLeft(2, '0')}-${chosen.day.toString().padLeft(2, '0')} ${chosen.hour.toString().padLeft(2, '0')}:${chosen.minute.toString().padLeft(2, '0')}';
+    setState(() => startsAt.text = formatted);
+  }
+
   Future<void> _submitEvent() async {
     final start = DateTime.tryParse(startsAt.text.trim());
     if (eventTitle.text.trim().isEmpty || venueName.text.trim().isEmpty ||
@@ -853,7 +875,12 @@ class _OrganizerCenterPageState extends State<OrganizerCenterPage> {
             _field(address, 'Endereço (opcional)'),
             _field(city, 'Cidade'),
             _field(stateCode, 'UF'),
-            _field(startsAt, 'Data e hora (AAAA-MM-DD HH:MM)'),
+            OutlinedButton.icon(
+              onPressed: saving ? null : _pickEventDateTime,
+              icon: const Icon(Icons.calendar_month_rounded),
+              label: Text(startsAt.text.isEmpty ? 'Selecionar data e horário' : startsAt.text),
+              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+            ),
             _field(sourceUrl, 'Site oficial / autorização (URL, opcional)', keyboard: TextInputType.url),
             FilledButton.icon(onPressed: saving ? null : _submitEvent,
               icon: const Icon(Icons.send_rounded),
@@ -1130,36 +1157,6 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
     } finally { if (mounted) setState(() => importingTicketmaster = false); }
   }
 
-  Future<void> _syncPublicAgenda() async {
-    if (syncingPublicAgenda) return;
-    setState(() => syncingPublicAgenda = true);
-    try {
-      final result = await Supabase.instance.client.functions.invoke(
-        'sync-mapa-cultura',
-        body: <String, dynamic>{},
-      );
-      final payload = result.data;
-      if (result.status < 200 || result.status >= 300) {
-        final message = payload is Map ? (payload['error'] ?? 'Falha na sincronização') : 'Falha na sincronização';
-        throw Exception(message);
-      }
-      final saved = payload is Map ? (payload['items_saved'] ?? 0) : 0;
-      final matched = payload is Map ? (payload['items_matching'] ?? 0) : 0;
-      final seen = payload is Map ? (payload['items_seen'] ?? 0) : 0;
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        duration: const Duration(seconds: 12),
-        content: Text('Fonte consultada: $seen evento(s) recebido(s); $matched em Manaus com data futura; $saved salvo(s) na agenda.'),
-      ));
-      await _loadPendingEvents();
-    } catch (error) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(duration: const Duration(seconds: 8), content: Text('Falha ao atualizar agenda pública: $error')),
-      );
-    } finally {
-      if (mounted) setState(() => syncingPublicAgenda = false);
-    }
-  }
-
   Future<void> _addSource() async {
     final name = TextEditingController();
     final url = TextEditingController();
@@ -1423,15 +1420,6 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
               const SizedBox(height: 8),
               const Text('Feeds RSS/Atom e APIs JSON compatíveis são importados para revisão. Fontes manuais não fazem coleta automática. A agenda pública aparece no contador acima e na área Explorar.', style: TextStyle(color: muted, fontSize: 11, height: 1.45)),
               const SizedBox(height: 8),
-              SizedBox(width: double.infinity, child: FilledButton.icon(
-                onPressed: syncingPublicAgenda ? null : _syncPublicAgenda,
-                icon: syncingPublicAgenda
-                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.public_rounded),
-                label: Text(syncingPublicAgenda ? 'Atualizando agenda...' : 'Atualizar agenda cultural pública'),
-                style: FilledButton.styleFrom(backgroundColor: electric),
-              )),
-              const SizedBox(height: 8),
               SizedBox(width: double.infinity, child: OutlinedButton.icon(
                 onPressed: importingTicketmaster ? null : _importTicketmaster,
                 icon: importingTicketmaster
@@ -1441,8 +1429,6 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
               )),
               const SizedBox(height: 8),
               const Text('A consulta usa a Discovery API. É necessário configurar TICKETMASTER_API_KEY nos segredos das Edge Functions. Os registros entram primeiro na fila de revisão e só depois podem aparecer na agenda informativa.', style: TextStyle(color: muted, fontSize: 11, height: 1.45)),
-              const SizedBox(height: 8),
-              const Text('Consulta eventos culturais públicos do Mapa da Cultura com ocorrência localizada em Manaus. A classificação etária, entrada e disponibilidade devem ser confirmadas na fonte original. A agenda é informativa; o BILEVO não vende ingressos desses registros.', style: TextStyle(color: muted, fontSize: 11, height: 1.45)),
               const SizedBox(height: 12),
               if (sources.isEmpty)
                 const Text('Nenhuma fonte cadastrada. Adicione um feed público e confiável.',
