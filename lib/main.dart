@@ -1259,8 +1259,39 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
         'reviewed_by': client.auth.currentUser!.id,
         'reviewed_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', id);
+      if (decision == 'approved') {
+        final cityRaw = (event['city'] ?? '').toString().trim();
+        final cityLower = cityRaw.toLowerCase();
+        final cityName = cityLower == 'manaus' ? 'Manaus' : (cityLower == 'brasília' || cityLower == 'brasilia' ? 'Brasília' : '');
+        final startsRaw = event['starts_at']?.toString();
+        final starts = startsRaw == null ? null : DateTime.tryParse(startsRaw);
+        final state = (event['state_code'] ?? (cityName == 'Manaus' ? 'AM' : 'DF')).toString().toUpperCase();
+        final sourceUrl = (event['source_url'] ?? '').toString();
+        if (cityName.isNotEmpty && starts != null && sourceUrl.startsWith('https://')) {
+          final dateLabel = DateTime.parse(starts.toUtc().toIso8601String()).toLocal().toString();
+          await client.from('public_event_discoveries').upsert({
+            'source_key': '${event['provider']}-${event['provider_event_id']}',
+            'source_name': (event['provider'] ?? 'Fonte externa').toString(),
+            'source_url': sourceUrl,
+            'ticket_url': sourceUrl,
+            'title': (event['name'] ?? 'Evento').toString(),
+            'description': (event['description'] ?? 'Consulte a fonte oficial para detalhes.').toString(),
+            'category': (event['category'] ?? 'EVENTO').toString(),
+            'venue_name': (event['venue_name'] ?? 'Local a confirmar').toString(),
+            'city': cityName,
+            'state_code': state,
+            'starts_at': starts.toUtc().toIso8601String(),
+            'date_label': dateLabel,
+            'entry_type': 'unknown',
+            'ticket_status': 'unverified',
+            'ticket_note': 'Evento importado para agenda informativa. Preço, classificação etária e disponibilidade devem ser confirmados na fonte original.',
+            'active': true,
+            'last_verified_at': DateTime.now().toUtc().toIso8601String(),
+          }, onConflict: 'source_key');
+        }
+      }
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(decision == 'approved' ? 'Registro aprovado para a próxima etapa de validação.' : 'Registro rejeitado.')));
+        content: Text(decision == 'approved' ? 'Registro revisado; se tinha cidade e data compatíveis, entrou na agenda pública.' : 'Registro rejeitado.')));
       await _loadPendingEvents();
     } catch (error) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Falha ao revisar: $error')));
@@ -1318,6 +1349,16 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
                 label: Text(syncingPublicAgenda ? 'Atualizando agenda...' : 'Atualizar agenda cultural pública'),
                 style: FilledButton.styleFrom(backgroundColor: electric),
               )),
+              const SizedBox(height: 8),
+              SizedBox(width: double.infinity, child: OutlinedButton.icon(
+                onPressed: importingTicketmaster ? null : _importTicketmaster,
+                icon: importingTicketmaster
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.travel_explore_rounded),
+                label: Text(importingTicketmaster ? 'Consultando Ticketmaster...' : 'Buscar eventos na Ticketmaster · Manaus'),
+              )),
+              const SizedBox(height: 8),
+              const Text('A consulta usa a Discovery API. É necessário configurar TICKETMASTER_API_KEY nos segredos das Edge Functions. Os registros entram primeiro na fila de revisão e só depois podem aparecer na agenda informativa.', style: TextStyle(color: muted, fontSize: 11, height: 1.45)),
               const SizedBox(height: 8),
               const Text('Consulta eventos culturais públicos do Mapa da Cultura com ocorrência localizada em Manaus. A classificação etária, entrada e disponibilidade devem ser confirmadas na fonte original. A agenda é informativa; o BILEVO não vende ingressos desses registros.', style: TextStyle(color: muted, fontSize: 11, height: 1.45)),
               const SizedBox(height: 12),
