@@ -27,10 +27,18 @@ Deno.serve(async (req) => {
   const { data: auth, error: authError } = await userClient.auth.getUser();
   if (authError || !auth.user) return reply({ error: "Unauthorized" }, 401);
 
-  const db = createClient(url, service);
-  const { data: profile } = await db.from("profiles")
+  // Read the caller's own profile with their JWT. The profiles RLS policy
+  // explicitly allows users to read their own row, avoiding reliance on a
+  // service-role secret name that may differ between Supabase project setups.
+  const { data: profile, error: profileError } = await userClient.from("profiles")
     .select("role").eq("id", auth.user.id).maybeSingle();
-  if (profile?.role !== "admin") return reply({ error: "Admin access required" }, 403);
+  if (profileError) {
+    return reply({ error: "Could not verify administrator profile", detail: profileError.message }, 403);
+  }
+  if (profile?.role !== "admin") {
+    return reply({ error: "Admin access required", detected_role: profile?.role ?? "profile_not_found" }, 403);
+  }
+  const db = createClient(url, service);
 
   const now = new Date();
   const from = now.toISOString().slice(0, 10);
