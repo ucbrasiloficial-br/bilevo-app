@@ -1124,35 +1124,32 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
     }
   }
 
-  Future<void> _importTicketmaster() async {
-    if (importingTicketmaster) return;
-    setState(() => importingTicketmaster = true);
+  Future<void> _syncPublicAgenda() async {
+    if (syncingPublicAgenda) return;
+    setState(() => syncingPublicAgenda = true);
     try {
-      const cities = ['Manaus', 'Brasília', 'São Paulo', 'Rio de Janeiro', 'Belo Horizonte', 'Fortaleza', 'Recife', 'Salvador', 'Curitiba', 'Porto Alegre'];
       final result = await Supabase.instance.client.functions.invoke(
-        'import-ticketmaster',
-        body: {'cities': cities, 'pages': 2},
+        'sync-mapa-cultura',
+        body: const {},
       );
       final payload = result.data;
       if (result.status < 200 || result.status >= 300) {
-        final message = payload is Map ? (payload['error'] ?? 'Falha na importação') : 'Falha na importação';
+        final message = payload is Map ? (payload['error'] ?? 'Falha na sincronização') : 'Falha na sincronização';
         throw Exception(message);
       }
       final seen = payload is Map ? (int.tryParse(payload['items_seen'].toString()) ?? 0) : 0;
-      final added = payload is Map ? (int.tryParse(payload['imported'].toString()) ?? 0) : 0;
-      final byCity = payload is Map && payload['by_city'] is List
-          ? (payload['by_city'] as List).map((row) => '${row['city']}: ${row['items_seen']}').join(' · ')
-          : '';
+      final saved = payload is Map ? (int.tryParse(payload['items_saved'].toString()) ?? 0) : 0;
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         duration: const Duration(seconds: 12),
-        content: Text('Ticketmaster: $seen encontrados; $added enviados para revisão. $byCity'),
+        content: Text('Mapa da Cultura: $seen registros consultados; $saved eventos salvos na agenda pública.'),
       ));
       await _loadPendingEvents();
+      if (mounted) await _loadPublicDiscoveryCount();
     } catch (error) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(duration: const Duration(seconds: 12), content: Text('Falha na busca de eventos: $error')),
+        SnackBar(duration: const Duration(seconds: 12), content: Text('Falha na agenda pública: $error')),
       );
-    } finally { if (mounted) setState(() => importingTicketmaster = false); }
+    } finally { if (mounted) setState(() => syncingPublicAgenda = false); }
   }
 
   Future<void> _addSource() async {
@@ -1426,14 +1423,14 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
               const Text('Feeds RSS/Atom e APIs JSON compatíveis são importados para revisão. Fontes manuais não fazem coleta automática. A agenda pública aparece no contador acima e na área Explorar.', style: TextStyle(color: muted, fontSize: 11, height: 1.45)),
               const SizedBox(height: 8),
               SizedBox(width: double.infinity, child: OutlinedButton.icon(
-                onPressed: importingTicketmaster ? null : _importTicketmaster,
-                icon: importingTicketmaster
+                onPressed: syncingPublicAgenda ? null : _syncPublicAgenda,
+                icon: syncingPublicAgenda
                   ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.travel_explore_rounded),
-                label: Text(importingTicketmaster ? 'Consultando fontes...' : 'Buscar eventos em 10 capitais brasileiras'),
+                  : const Icon(Icons.public_rounded),
+                label: Text(syncingPublicAgenda ? 'Atualizando agenda pública...' : 'Buscar eventos públicos de Manaus'),
               )),
               const SizedBox(height: 8),
-              const Text('Busca em até 10 capitais e até 200 resultados por cidade, conforme cobertura da fonte. Requer TICKETMASTER_API_KEY nos segredos das Edge Functions. Os registros entram na revisão; não representam estoque nem venda de ingressos.', style: TextStyle(color: muted, fontSize: 11, height: 1.45)),
+              const Text('Consulta a API pública do Mapa da Cultura, sem chave Ticketmaster. Os resultados são informativos, sujeitos à cobertura da fonte e não representam estoque ou venda de ingressos.', style: TextStyle(color: muted, fontSize: 11, height: 1.45)),
               const SizedBox(height: 12),
               if (sources.isEmpty)
                 const Text('Nenhuma fonte cadastrada. Adicione um feed público e confiável.',
