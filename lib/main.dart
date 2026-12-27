@@ -792,6 +792,7 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
   List<Map<String, dynamic>> sources = [];
   List<Map<String, dynamic>> recentImportRuns = [];
   final Set<String> processing = {};
+  bool syncingPublicAgenda = false;
 
   @override
   void initState() { super.initState(); _loadPendingEvents(); }
@@ -878,6 +879,35 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
       await _loadPendingEvents();
     } finally {
       if (mounted) setState(() => processing.remove(id));
+    }
+  }
+
+  Future<void> _syncPublicAgenda() async {
+    if (syncingPublicAgenda) return;
+    setState(() => syncingPublicAgenda = true);
+    try {
+      final result = await Supabase.instance.client.functions.invoke(
+        'sync-mapa-cultura',
+        body: <String, dynamic>{},
+      );
+      final payload = result.data;
+      if (result.status < 200 || result.status >= 300) {
+        final message = payload is Map ? (payload['error'] ?? 'Falha na sincronização') : 'Falha na sincronização';
+        throw Exception(message);
+      }
+      final saved = payload is Map ? (payload['items_saved'] ?? 0) : 0;
+      final matched = payload is Map ? (payload['items_matching'] ?? 0) : 0;
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        duration: const Duration(seconds: 8),
+        content: Text('Agenda atualizada: $saved registro(s) gravado(s); $matched evento(s) compatível(is).'),
+      ));
+      await _loadPendingEvents();
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(duration: const Duration(seconds: 8), content: Text('Falha ao atualizar agenda pública: $error')),
+      );
+    } finally {
+      if (mounted) setState(() => syncingPublicAgenda = false);
     }
   }
 
@@ -1036,6 +1066,17 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
               const SizedBox(height: 8),
               const Text('Feeds RSS/Atom e APIs JSON compatíveis são importados para revisão. Fontes manuais não fazem coleta automática. A agenda pública aparece no contador acima e na área Explorar.', style: TextStyle(color: muted, fontSize: 11, height: 1.45)),
               const SizedBox(height: 8),
+              SizedBox(width: double.infinity, child: FilledButton.icon(
+                onPressed: syncingPublicAgenda ? null : _syncPublicAgenda,
+                icon: syncingPublicAgenda
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.public_rounded),
+                label: Text(syncingPublicAgenda ? 'Atualizando agenda...' : 'Atualizar agenda cultural pública'),
+                style: FilledButton.styleFrom(backgroundColor: electric),
+              )),
+              const SizedBox(height: 8),
+              const Text('Consulta eventos culturais públicos do Mapa da Cultura. Só entram registros com classificação etária explicitamente livre e local em Manaus. A agenda é informativa; ingressos e disponibilidade são confirmados na fonte.', style: TextStyle(color: muted, fontSize: 11, height: 1.45)),
+              const SizedBox(height: 12),
               if (sources.isEmpty)
                 const Text('Nenhuma fonte cadastrada. Adicione um feed público e confiável.',
                   style: TextStyle(color: muted, fontSize: 12))
