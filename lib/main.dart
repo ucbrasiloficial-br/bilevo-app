@@ -996,6 +996,7 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
   List<Map<String, dynamic>> pendingEvents = [];
   int pendingOrganizers = 0;
   List<Map<String, dynamic>> organizerQueue = [];
+  List<Map<String, dynamic>> organizerEventQueue = [];
   int publishedEvents = 0;
   int publicDiscoveryCount = 0;
   int enabledSources = 0;
@@ -1003,6 +1004,7 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
   List<Map<String, dynamic>> recentImportRuns = [];
   final Set<String> processing = {};
   bool syncingPublicAgenda = false;
+  bool importingTicketmaster = false;
 
   @override
   void initState() { super.initState(); _loadPendingEvents(); }
@@ -1020,7 +1022,7 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
         authorized = profile?['role'] == 'admin';
         if (authorized) {
           final rows = await client.from('imported_events')
-            .select('id, provider, name, description, source_url, city, state_code, starts_at, review_status, imported_at')
+            .select('id, provider, provider_event_id, name, description, image_url, source_url, venue_name, city, state_code, starts_at, review_status, imported_at')
             .eq('review_status', 'pending').order('imported_at', ascending: false);
           pendingEvents = List<Map<String, dynamic>>.from(rows);
           final organizerRows = await client.from('organizers')
@@ -1028,6 +1030,10 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
             .eq('verification_status', 'pending').order('created_at', ascending: false);
           organizerQueue = List<Map<String, dynamic>>.from(organizerRows);
           pendingOrganizers = organizerQueue.length;
+          final organizerEventRows = await client.from('events')
+            .select('id, organizer_id, title, description, category, venue_name, city, state_code, starts_at, terms_url, created_at')
+            .eq('status', 'pending_review').order('created_at', ascending: false);
+          organizerEventQueue = List<Map<String, dynamic>>.from(organizerEventRows);
           final publishedRows = await client.from('events').select('id').eq('status', 'published');
           publishedEvents = publishedRows.length;
           final discoveryRows = await client.from('public_event_discoveries').select('id').eq('active', true);
@@ -1041,7 +1047,7 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
             .select('id, status, items_seen, items_added, items_updated, error_message, started_at, finished_at')
             .order('started_at', ascending: false).limit(5);
           recentImportRuns = List<Map<String, dynamic>>.from(runRows);
-        } else { pendingEvents = []; organizerQueue = []; pendingOrganizers = 0; publishedEvents = 0; publicDiscoveryCount = 0; enabledSources = 0; sources = []; recentImportRuns = []; }
+        } else { pendingEvents = []; organizerQueue = []; pendingOrganizers = 0; publishedEvents = 0; publicDiscoveryCount = 0; enabledSources = 0; sources = []; recentImportRuns = []; organizerEventQueue = []; }
       }
     } catch (error) { errorMessage = error.toString(); }
     finally { if (mounted) setState(() => loading = false); }
@@ -1090,6 +1096,33 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
     } finally {
       if (mounted) setState(() => processing.remove(id));
     }
+  }
+
+  Future<void> _importTicketmaster() async {
+    if (importingTicketmaster) return;
+    setState(() => importingTicketmaster = true);
+    try {
+      final result = await Supabase.instance.client.functions.invoke(
+        'import-ticketmaster',
+        body: {'city': 'Manaus', 'page': 0},
+      );
+      final payload = result.data;
+      if (result.status < 200 || result.status >= 300) {
+        final message = payload is Map ? (payload['error'] ?? 'Falha na importação') : 'Falha na importação';
+        throw Exception(message);
+      }
+      final seen = payload is Map ? (payload['items_seen'] ?? 0) : 0;
+      final added = payload is Map ? (payload['imported'] ?? 0) : 0;
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        duration: const Duration(seconds: 10),
+        content: Text('Ticketmaster: $seen evento(s) recebidos; $added registro(s) enviados para revisão.'),
+      ));
+      await _loadPendingEvents();
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(duration: const Duration(seconds: 10), content: Text('Falha na consulta Ticketmaster: $error')),
+      );
+    } finally { if (mounted) setState(() => importingTicketmaster = false); }
   }
 
   Future<void> _syncPublicAgenda() async {
