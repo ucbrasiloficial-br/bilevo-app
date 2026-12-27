@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'ticketing.dart';
 
 bool supabaseConfigured = false;
 
@@ -49,6 +50,8 @@ class BilevoApp extends StatelessWidget {
 
 class EventItem {
   const EventItem({
+    this.id,
+    this.isBilevo = false,
     required this.title,
     required this.category,
     required this.city,
@@ -63,6 +66,8 @@ class EventItem {
     required this.ticketNote,
   });
 
+  final String? id;
+  final bool isBilevo;
   final String title;
   final String category;
   final String city;
@@ -128,6 +133,8 @@ class _MainShellState extends State<MainShell> {
         final status = (row['ticket_status'] ?? 'unverified').toString();
         final ticketNote = (row['ticket_note'] ?? 'Consulte a fonte oficial.').toString();
         return EventItem(
+          id: null,
+          isBilevo: false,
           title: (row['title'] ?? 'Evento').toString(),
           category: (row['category'] ?? 'EVENTO').toString().toUpperCase(),
           city: city.isEmpty ? (row['venue_name'] ?? 'Brasil').toString() : city,
@@ -144,7 +151,7 @@ class _MainShellState extends State<MainShell> {
       }).toList();
       final ownRows = await Supabase.instance.client
           .from('events')
-          .select('title, description, category, venue_name, city, state_code, starts_at, terms_url, authorization_reference')
+          .select('id, title, description, category, venue_name, city, state_code, starts_at, terms_url, authorization_reference')
           .eq('status', 'published')
           .order('starts_at');
       for (final row in ownRows) {
@@ -153,6 +160,8 @@ class _MainShellState extends State<MainShell> {
         final starts = DateTime.parse(row['starts_at'].toString()).toLocal();
         final dateLabel = '${starts.day.toString().padLeft(2, '0')}/${starts.month.toString().padLeft(2, '0')}/${starts.year} · ${starts.hour.toString().padLeft(2, '0')}:${starts.minute.toString().padLeft(2, '0')}';
         loaded.add(EventItem(
+          id: row['id'].toString(),
+          isBilevo: true,
           title: (row['title'] ?? 'Evento').toString(),
           category: (row['category'] ?? 'EVENTO').toString().toUpperCase(),
           city: city.isEmpty ? (row['venue_name'] ?? 'Brasil').toString() : city,
@@ -558,30 +567,8 @@ class _ExplorePageState extends State<ExplorePage> {
 }
 
 class TicketsPage extends StatelessWidget {
-  const TicketsPage({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return SafeArea(child: Padding(
-      padding: const EdgeInsets.all(22),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const SizedBox(height: 12),
-        const Text('Meus ingressos', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800)),
-        const SizedBox(height: 8),
-        const Text('Todos os seus momentos em um só lugar.', style: TextStyle(color: muted)),
-        const Spacer(),
-        Center(child: Column(children: [
-          Container(width: 112, height: 112, decoration: BoxDecoration(color: electric.withValues(alpha: .12), shape: BoxShape.circle), child: const Icon(Icons.confirmation_number_outlined, color: Color(0xFF70AEFF), size: 52)),
-          const SizedBox(height: 22),
-          const Text('Sua próxima experiência está esperando', textAlign: TextAlign.center, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 9),
-          const Text('Quando você comprar um ingresso, ele aparecerá aqui com seu QR Code de acesso.', textAlign: TextAlign.center, style: TextStyle(color: muted, height: 1.5, fontSize: 12)),
-        ])),
-        const Spacer(),
-        const SizedBox(height: 20),
-      ]),
-    ));
-  }
+ const TicketsPage({super.key});
+ @override Widget build(BuildContext context)=>const MyTicketsPage();
 }
 
 class ProfilePage extends StatefulWidget {
@@ -1761,68 +1748,19 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
 }
 
 class EventDetailsPage extends StatelessWidget {
-  const EventDetailsPage({required this.event, super.key});
-  final EventItem event;
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: CustomScrollView(slivers: [
-        SliverAppBar(
-          expandedHeight: 280,
-          pinned: true,
-          backgroundColor: ink,
-          flexibleSpace: FlexibleSpaceBar(background: Container(
-            decoration: BoxDecoration(gradient: LinearGradient(colors: event.colors, begin: Alignment.topLeft, end: Alignment.bottomRight)),
-            child: Stack(children: [
-              Positioned(right: -20, top: 30, child: Icon(event.icon, size: 260, color: Colors.white.withValues(alpha: .10))),
-              Positioned(left: 22, bottom: 30, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(event.category, style: const TextStyle(letterSpacing: 2, fontWeight: FontWeight.bold, fontSize: 11)),
-                const SizedBox(height: 8),
-                Text(event.title, style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w900)),
-              ])),
-            ]),
-          )),
-        ),
-        SliverPadding(padding: const EdgeInsets.all(22), sliver: SliverToBoxAdapter(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [const Icon(Icons.calendar_month_rounded, color: Color(0xFF80B7FF)), const SizedBox(width: 10), Text(event.date)]),
-          const SizedBox(height: 13),
-          Row(children: [const Icon(Icons.location_on_outlined, color: Color(0xFF80B7FF)), const SizedBox(width: 10), Text(event.city)]),
-          const SizedBox(height: 25),
-          const Text('Sobre o evento', style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 9),
-          Text(event.description, style: const TextStyle(color: muted, height: 1.6)),
-          const SizedBox(height: 28),
-          const Text('Disponibilidade de ingressos', style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 12),
-          Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(event.price, style: const TextStyle(fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            Text(event.ticketNote, style: const TextStyle(color: muted, fontSize: 11, height: 1.5)),
-          ])),
-          const SizedBox(height: 18),
-          const Text('A BILEVO não está processando pagamentos nesta versão.', style: TextStyle(color: muted, fontSize: 11, height: 1.5)),
-          const SizedBox(height: 16),
-          Text('Fonte: ${event.sourceName}', style: const TextStyle(color: muted, fontSize: 11)),
-          const SizedBox(height: 8),
-          OutlinedButton.icon(
-            onPressed: event.sourceUrl.isEmpty ? null : () async {
-              final uri = Uri.tryParse(event.sourceUrl);
-              if (uri != null && await canLaunchUrl(uri)) {
-                await launchUrl(uri, mode: LaunchMode.externalApplication);
-              }
-            },
-            icon: const Icon(Icons.open_in_new_rounded, size: 17),
-            label: const Text('Consultar fonte do evento'),
-          ),
-          const SizedBox(height: 30),
-        ]))),
-      ]),
-      bottomNavigationBar: SafeArea(child: Padding(padding: const EdgeInsets.fromLTRB(20, 10, 20, 12), child: SizedBox(height: 52, child: FilledButton(
-        onPressed: null,
-        style: FilledButton.styleFrom(backgroundColor: electric, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
-        child: const Text('Venda ainda não disponível', style: TextStyle(fontWeight: FontWeight.bold)),
-      )))),
-    );
-  }
+ const EventDetailsPage({required this.event,super.key});
+ final EventItem event;
+ @override Widget build(BuildContext context)=>Scaffold(backgroundColor:ink,body:CustomScrollView(slivers:[
+  SliverAppBar(expandedHeight:250,pinned:true,backgroundColor:ink,flexibleSpace:FlexibleSpaceBar(background:Container(
+   decoration:BoxDecoration(gradient:LinearGradient(colors:event.colors,begin:Alignment.topLeft,end:Alignment.bottomRight)),
+   child:Stack(children:[Positioned(right:-20,top:30,child:Icon(event.icon,size:230,color:Colors.white.withValues(alpha:.1))),Positioned(left:22,bottom:28,right:20,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(event.category,style:const TextStyle(letterSpacing:2,fontWeight:FontWeight.bold,fontSize:11)),const SizedBox(height:8),Text(event.title,style:const TextStyle(fontSize:28,fontWeight:FontWeight.w900))]))]),
+  ))),
+  SliverPadding(padding:const EdgeInsets.all(22),sliver:SliverToBoxAdapter(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+   Text(event.date),const SizedBox(height:8),Text(event.city,style:const TextStyle(color:muted)),const SizedBox(height:22),
+   const Text('Sobre o evento',style:TextStyle(fontSize:19,fontWeight:FontWeight.bold)),const SizedBox(height:8),Text(event.description,style:const TextStyle(color:muted,height:1.5)),const SizedBox(height:24),
+   if(event.isBilevo&&event.id!=null)SizedBox(width:double.infinity,height:52,child:FilledButton.icon(onPressed:()=>Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>TicketingPage(eventId:event.id!,eventTitle:event.title))),icon:const Icon(Icons.confirmation_number_rounded),label:const Text('Ver lotes e comprar ingressos'),style:FilledButton.styleFrom(backgroundColor:electric)))
+   else ...[const Text('Ingressos',style:TextStyle(fontSize:19,fontWeight:FontWeight.bold)),const SizedBox(height:8),Text(event.ticketNote,style:const TextStyle(color:muted,fontSize:12)),OutlinedButton.icon(onPressed:event.sourceUrl.isEmpty?null:()async{final u=Uri.tryParse(event.sourceUrl);if(u!=null&&await canLaunchUrl(u))await launchUrl(u,mode:LaunchMode.externalApplication);},icon:const Icon(Icons.open_in_new),label:const Text('Consultar fonte do evento'))],
+   const SizedBox(height:20),Text('Fonte: ${event.sourceName}',style:const TextStyle(color:muted,fontSize:11)),
+  ]))),
+ ]));
 }
