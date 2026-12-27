@@ -1131,7 +1131,7 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
       const cities = ['Manaus', 'Brasília', 'São Paulo', 'Rio de Janeiro', 'Belo Horizonte', 'Fortaleza', 'Recife', 'Salvador', 'Curitiba', 'Porto Alegre'];
       final result = await Supabase.instance.client.functions.invoke(
         'import-ticketmaster',
-        body: {'cities': cities, 'page': 0},
+        body: {'cities': cities, 'pages': 2},
       );
       final payload = result.data;
       if (result.status < 200 || result.status >= 300) {
