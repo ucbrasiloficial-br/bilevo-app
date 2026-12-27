@@ -23,6 +23,9 @@ Deno.serve(async(req)=>{
   const payment=await paymentRes.json();if(!paymentRes.ok)return reply({error:"Falha ao consultar pagamento."},502);
   const orderId=String(payment.external_reference??payment.metadata?.bilevo_order_id??"");if(!orderId)return reply({received:true});
   const url=Deno.env.get("SUPABASE_URL")!,admin=createClient(url,Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  const {data:order,error:orderError}=await admin.from("orders").select("id,total_cents,currency,status").eq("id",orderId).maybeSingle();
+  if(orderError||!order)return reply({error:"Pedido não encontrado."},404);
+  if(status==="approved"&&(String(payment.currency_id??"")!==String(order.currency??"BRL")||Math.round(Number(payment.transaction_amount??0)*100)!==Number(order.total_cents)))return reply({error:"Valor ou moeda do pagamento não confere com o pedido."},422);
   const s=String(payment.status??"pending"),status=s==="approved"?"approved":s==="rejected"?"rejected":s==="cancelled"?"cancelled":s==="refunded"?"refunded":s==="charged_back"?"chargeback":"pending";
   await admin.from("payment_transactions").upsert({order_id:orderId,provider:"mercado_pago",provider_payment_id:String(payment.id),payment_method:payment.payment_method_id??null,status,amount_cents:Math.round(Number(payment.transaction_amount??0)*100),currency:payment.currency_id??"BRL",provider_payload:payment,paid_at:status==="approved"?new Date().toISOString():null,updated_at:new Date().toISOString()},{onConflict:"provider,provider_payment_id"});
   if(status==="approved"){const {error}=await admin.rpc("bilevo_finalize_paid_order",{p_order_id:orderId,p_provider_payment_id:String(payment.id)});if(error)return reply({error:"Falha ao confirmar pedido."},500);}
