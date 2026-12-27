@@ -1139,9 +1139,16 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
       }
       final seen = payload is Map ? (int.tryParse(payload['items_seen'].toString()) ?? 0) : 0;
       final saved = payload is Map ? (int.tryParse(payload['items_saved'].toString()) ?? 0) : 0;
+      final diagnostics = payload is Map && payload['diagnostics'] is Map
+          ? Map<String, dynamic>.from(payload['diagnostics'] as Map)
+          : <String, dynamic>{};
+      final occurrences = diagnostics['occurrences_seen'] ?? 0;
+      final locations = diagnostics['location_matches'] ?? 0;
+      final dates = diagnostics['date_matches'] ?? 0;
+      final matching = payload is Map ? (payload['items_matching'] ?? 0) : 0;
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        duration: const Duration(seconds: 12),
-        content: Text('Mapa da Cultura: $seen registros consultados; $saved eventos salvos na agenda pública.'),
+        duration: const Duration(seconds: 18),
+        content: Text('Mapa da Cultura: $seen eventos consultados; $occurrences ocorrências; $locations em Manaus; $dates dentro do período; $matching compatíveis; $saved salvos.'),
       ));
       await _loadPendingEvents();
     } catch (error) {
