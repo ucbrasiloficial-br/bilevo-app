@@ -1249,6 +1249,83 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
     } finally { if (mounted) setState(() => processing.remove(id)); }
   }
 
+  Future<void> _publishOrganizerEvent(Map<String, dynamic> event) async {
+    final proof = TextEditingController(text: (event['terms_url'] ?? '').toString());
+    final reference = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: panel,
+        title: const Text('Validar publicação'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Text('Confirme a URL oficial que comprova a autorização do evento. Só publique após conferir a fonte.', style: TextStyle(color: muted, fontSize: 12)),
+          const SizedBox(height: 12),
+          TextField(controller: proof, keyboardType: TextInputType.url,
+            decoration: const InputDecoration(labelText: 'URL oficial / autorização')),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancelar')),
+          FilledButton(onPressed: () {
+            final value = proof.text.trim();
+            if (value.startsWith('https://')) Navigator.pop(dialogContext, value);
+          }, child: const Text('Confirmar')),
+        ],
+      ),
+    );
+    proof.dispose();
+    if (reference == null) return;
+    final id = event['id'].toString();
+    setState(() => processing.add(id));
+    try {
+      await Supabase.instance.client.from('events').update({
+        'status': 'published',
+        'authorization_reference': reference,
+        'authorization_confirmed_at': DateTime.now().toUtc().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      }).eq('id', id);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Evento publicado na agenda BILEVO.')));
+      await _loadPendingEvents();
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Não foi possível publicar: $error')));
+    } finally { if (mounted) setState(() => processing.remove(id)); }
+  }
+
+  Future<void> _rejectOrganizerEvent(Map<String, dynamic> event) async {
+    final id = event['id'].toString();
+    setState(() => processing.add(id));
+    try {
+      await Supabase.instance.client.from('events').update({'status': 'rejected'}).eq('id', id);
+      await _loadPendingEvents();
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Falha ao rejeitar evento: $error')));
+    } finally { if (mounted) setState(() => processing.remove(id)); }
+  }
+
+  Widget _buildOrganizerEventCard(Map<String, dynamic> event) {
+    final id = event['id'].toString();
+    final busy = processing.contains(id);
+    final date = DateTime.tryParse((event['starts_at'] ?? '').toString())?.toLocal().toString() ?? 'Data indisponível';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(15), border: Border.all(color: Colors.white.withValues(alpha: .06))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text((event['title'] ?? 'Evento').toString(), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 5),
+        Text('${event['venue_name']} · ${event['city']}/${event['state_code']}', style: const TextStyle(color: muted, fontSize: 11)),
+        Text(date, style: const TextStyle(color: muted, fontSize: 11)),
+        Text((event['terms_url'] ?? 'Sem URL oficial informada').toString(), style: const TextStyle(color: Color(0xFF80B7FF), fontSize: 10)),
+        const SizedBox(height: 8),
+        Row(children: [
+          Expanded(child: OutlinedButton(onPressed: busy ? null : () => _rejectOrganizerEvent(event), child: const Text('Rejeitar'))),
+          const SizedBox(width: 8),
+          Expanded(child: FilledButton(onPressed: busy ? null : () => _publishOrganizerEvent(event),
+            style: FilledButton.styleFrom(backgroundColor: electric),
+            child: Text(busy ? 'Aguarde...' : 'Validar e publicar'))),
+        ]),
+      ]),
+    );
+  }
+
   Future<void> _reviewEvent(Map<String, dynamic> event, String decision) async {
     final id = event['id'].toString();
     setState(() => processing.add(id));
@@ -1386,7 +1463,14 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
               else
                 ...organizerQueue.map(_buildOrganizerCard),
               const SizedBox(height: 22),
-              const SectionHeading(title: 'Eventos aguardando revisão'),
+              const SectionHeading(title: 'Eventos enviados por organizadores'),
+              const SizedBox(height: 10),
+              if (organizerEventQueue.isEmpty)
+                const Text('Nenhum evento próprio aguardando revisão.', style: TextStyle(color: muted, fontSize: 12))
+              else
+                ...organizerEventQueue.map(_buildOrganizerEventCard),
+              const SizedBox(height: 22),
+              const SectionHeading(title: 'Eventos importados aguardando revisão'),
               const SizedBox(height: 10),
               if (errorMessage != null)
                 Text('Erro ao carregar: $errorMessage', style: const TextStyle(color: Colors.redAccent))
