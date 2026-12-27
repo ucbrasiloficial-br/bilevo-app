@@ -44,6 +44,12 @@ Deno.serve(async (req) => {
   const untilDate = new Date(now.getTime() + 180 * 86400000);
   const until = untilDate.toISOString().slice(0, 10);
   let seen = 0;
+  let eventsWithOccurrences = 0;
+  let occurrencesSeen = 0;
+  let locationMatches = 0;
+  let dateMatches = 0;
+  let rowsPrepared = 0;
+  let sampleShape: Record<string, unknown> | null = null;
   const rows: Record<string, unknown>[] = [];
 
   try {
@@ -76,13 +82,31 @@ Deno.serve(async (req) => {
       for (const event of data) {
         if (!event || typeof event !== "object") continue;
         const occurrences = Array.isArray(event.occurrences) ? event.occurrences : [];
+        if (occurrences.length > 0) eventsWithOccurrences++;
+        if (!sampleShape && occurrences.length > 0) {
+          const first = occurrences[0] as Record<string, unknown>;
+          const firstSpace = first.space && typeof first.space === "object" ? first.space as Record<string, unknown> : {};
+          sampleShape = {
+            event_fields: Object.keys(event as Record<string, unknown>),
+            occurrence_fields: Object.keys(first),
+            space_fields: Object.keys(firstSpace),
+            location_sample: firstSpace.location ?? null,
+            space_name_sample: firstSpace.name ?? null,
+            starts_on_sample: first._startsOn ?? null,
+            starts_at_sample: first._startsAt ?? null,
+            rule_sample: first.rule ?? null,
+          };
+        }
         for (const occurrence of occurrences) {
+          occurrencesSeen++;
           if (!occurrence || typeof occurrence !== "object") continue;
           const space = occurrence.space && typeof occurrence.space === "object" ? occurrence.space : {};
           if (!isManausLocation(space as Record<string, unknown>)) continue;
+          locationMatches++;
 
           const startsAt = parseOccurrenceDate(occurrence, "_startsOn", "_startsAt");
           if (!startsAt || startsAt.getTime() < now.getTime() - 86400000 || startsAt > untilDate) continue;
+          dateMatches++;
           const endsAt = parseOccurrenceDate(occurrence, "_endsOn", "_endsAt");
           const id = String(event.id ?? "");
           const occurrenceId = String(occurrence.id ?? startsAt.toISOString());
@@ -118,6 +142,7 @@ Deno.serve(async (req) => {
             last_verified_at: now.toISOString(),
             updated_at: now.toISOString(),
           });
+          rowsPrepared++;
         }
       }
       if (data.length < PAGE_SIZE) break;
@@ -140,6 +165,14 @@ Deno.serve(async (req) => {
       items_seen: seen,
       items_matching: unique.length,
       items_saved: inserted,
+      diagnostics: {
+        events_with_occurrences: eventsWithOccurrences,
+        occurrences_seen: occurrencesSeen,
+        location_matches: locationMatches,
+        date_matches: dateMatches,
+        rows_prepared: rowsPrepared,
+        sample_shape: sampleShape,
+      },
       note: "Dados consultados na API pública do Mapa da Cultura. Atribuição: Mapa da Cultura / Ministério da Cultura (licença CC BY indicada no Portal Brasileiro de Dados Abertos). Eventos e ocorrências são informativos; confirme data, classificação, entrada e disponibilidade na fonte original. Nenhum ingresso ou venda é criado.",
     });
   } catch (error) {
