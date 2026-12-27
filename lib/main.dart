@@ -1347,7 +1347,7 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
         final cityName = cityLower == 'manaus' ? 'Manaus' : (cityLower == 'brasília' || cityLower == 'brasilia' ? 'Brasília' : '');
         final startsRaw = event['starts_at']?.toString();
         final starts = startsRaw == null ? null : DateTime.tryParse(startsRaw);
-        final state = (event['state_code'] ?? (cityName == 'Manaus' ? 'AM' : 'DF')).toString().toUpperCase();
+        final state = cityName == 'Manaus' ? 'AM' : 'DF';
         final sourceUrl = (event['source_url'] ?? '').toString();
         if (cityName.isNotEmpty && starts != null && sourceUrl.startsWith('https://')) {
           final dateLabel = DateTime.parse(starts.toUtc().toIso8601String()).toLocal().toString();
