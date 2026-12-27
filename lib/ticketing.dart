@@ -1,6 +1,8 @@
+import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 const Color _panel=Color(0xFF111827),_blue=Color(0xFF287BFF),_muted=Color(0xFF9AA8BD);
 String _money(dynamic v)=>'R\$ '+((int.tryParse(v.toString())??0)/100).toStringAsFixed(2).replaceAll('.',',');
@@ -58,17 +60,22 @@ class _TicketingPageState extends State<TicketingPage>{
   finally{if(mounted)setState(()=>busy=false);}
  }
  Future<void> _buy()async{
-  final c=Supabase.instance.client;if(c.auth.currentUser==null){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Entre pela aba Perfil para comprar.')));return;}
+  final c=Supabase.instance.client;
+  if(c.auth.currentUser==null){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Entre pela aba Perfil para comprar.')));return;}
   final items=selected.entries.where((e)=>e.value>0).map((e)=>{'ticket_type_id':e.key,'quantity':e.value}).toList();
   if(items.isEmpty){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Escolha ao menos um ingresso.')));return;}
   setState(()=>busy=true);
   try{
-   final r=await c.functions.invoke('create-checkout',body:{'items':items}),d=Map<String,dynamic>.from(r.data as Map);
-   if(r.status<200||r.status>=300)throw Exception(d['error']??'Checkout indisponível.');
+   final r=await c.functions.invoke('create-pix-payment',body:{'items':items});
+   final d=Map<String,dynamic>.from(r.data as Map);
+   if(r.status<200||r.status>=300)throw Exception(d['error']??'Não foi possível iniciar o pagamento.');
    if(d['free']==true){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Ingresso gratuito emitido! Veja Meus ingressos.')));return;}
-   final u=Uri.tryParse((d['checkout_url']??'').toString());if(u==null||!await launchUrl(u,mode:LaunchMode.externalApplication))throw Exception('Não foi possível abrir o Mercado Pago.');
-   if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Finalize o pagamento no Mercado Pago. A confirmação será automática.')));
-  }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Erro no checkout: $e')));}
+   if(!mounted)return;
+   await showDialog<void>(context:context,barrierDismissible:false,builder:(_)=>PixPaymentDialog(
+    orderId:d['order_id'].toString(),qrCodeBase64:d['qr_code_base64'].toString(),
+    copyPaste:d['qr_code'].toString(),amountCents:int.tryParse(d['amount_cents'].toString())??0,
+   ));
+  }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Erro no pagamento: $e')));}
   finally{if(mounted)setState(()=>busy=false);}
  }
  @override Widget build(BuildContext context){
@@ -121,5 +128,67 @@ class _MyTicketsPageState extends State<MyTicketsPage>{
     ]));
    }),
   ])));
+ }
+}
+
+class PixPaymentDialog extends StatefulWidget{
+ const PixPaymentDialog({required this.orderId,required this.qrCodeBase64,required this.copyPaste,required this.amountCents,super.key});
+ final String orderId,qrCodeBase64,copyPaste;
+ final int amountCents;
+ @override State<PixPaymentDialog> createState()=>_PixPaymentDialogState();
+}
+class _PixPaymentDialogState extends State<PixPaymentDialog>{
+ Timer? timer; bool checking=false; String paymentStatus='pending'; String? error;
+ bool get paid=>paymentStatus=='approved';
+ bool get failed=>['rejected','cancelled','refunded','chargeback'].contains(paymentStatus);
+ @override void initState(){super.initState();timer=Timer.periodic(const Duration(seconds:5),(_)=>_check());}
+ @override void dispose(){timer?.cancel();super.dispose();}
+ Future<void> _check()async{
+  if(checking||paid||failed)return;checking=true;
+  try{
+   final result=await Supabase.instance.client.functions.invoke('get-order-status',body:{'order_id':widget.orderId});
+   if(result.status>=200&&result.status<300&&result.data is Map){
+    final data=Map<String,dynamic>.from(result.data as Map);
+    final next=(data['payment_status']??'pending').toString();
+    if(mounted&&next!=paymentStatus)setState(()=>paymentStatus=next);
+   }
+  }catch(_){if(mounted)setState(()=>error='Aguardando confirmação do servidor.');}
+  finally{checking=false;}
+ }
+ @override Widget build(BuildContext context){
+  final amount='R\$ '+(widget.amountCents/100).toStringAsFixed(2).replaceAll('.',',');
+  return AlertDialog(
+   backgroundColor:_panel,
+   title:Text(paid?'Pagamento confirmado':failed?'Pagamento não aprovado':'Pague com Pix'),
+   content:SizedBox(width:320,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+    if(paid)...[
+     const Icon(Icons.check_circle_rounded,color:Colors.greenAccent,size:64),const SizedBox(height:12),
+     const Text('Seu ingresso foi emitido e já pode ser consultado em Meus ingressos.',textAlign:TextAlign.center),
+    ]else if(failed)...[
+     const Icon(Icons.error_outline_rounded,color:Colors.orangeAccent,size:58),
+     const Text('Este pagamento não foi aprovado. Volte aos lotes para tentar novamente.',textAlign:TextAlign.center),
+    ]else...[
+     Text(amount,style:const TextStyle(fontSize:24,fontWeight:FontWeight.w800,color:Color(0xFF83B8FF))),
+     const SizedBox(height:12),
+     Container(padding:const EdgeInsets.all(10),decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(14)),
+      child:Image.memory(base64Decode(widget.qrCodeBase64),width:210,height:210,fit:BoxFit.contain,
+       errorBuilder:(_,__,___)=>const SizedBox(width:210,height:210,child:Center(child:Text('QR Code indisponível',style:TextStyle(color:Colors.black)))))),
+     const SizedBox(height:12),
+     const Text('Escaneie com o aplicativo do seu banco ou copie o código Pix abaixo.',textAlign:TextAlign.center,style:TextStyle(color:_muted,fontSize:12)),
+     const SizedBox(height:10),SelectableText(widget.copyPaste,maxLines:4,style:const TextStyle(fontSize:10)),
+     const SizedBox(height:8),
+     SizedBox(width:double.infinity,child:OutlinedButton.icon(
+      onPressed:()=>Clipboard.setData(ClipboardData(text:widget.copyPaste)),
+      icon:const Icon(Icons.copy_rounded),label:const Text('Copiar código Pix'))),
+     const SizedBox(height:8),
+     const Row(mainAxisAlignment:MainAxisAlignment.center,children:[
+      SizedBox(width:14,height:14,child:CircularProgressIndicator(strokeWidth:2)),SizedBox(width:8),
+      Text('Aguardando confirmação automática',style:TextStyle(color:_muted,fontSize:11))
+     ]),
+     if(error!=null)Padding(padding:const EdgeInsets.only(top:8),child:Text(error!,style:const TextStyle(color:_muted,fontSize:10))),
+    ]
+   ]))),
+   actions:[TextButton(onPressed:paid||failed?()=>Navigator.pop(context):null,child:Text(paid||failed?'Fechar':'Aguardando pagamento'))],
+  );
  }
 }
