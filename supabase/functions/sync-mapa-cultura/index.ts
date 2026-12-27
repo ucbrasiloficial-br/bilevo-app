@@ -5,7 +5,7 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
-const API = "https://mapas.cultura.gov.br/api/event/find";
+const API = "https://mapa.cultura.gov.br/api/event/find";
 const MAX_PAGES = 5;
 const PAGE_SIZE = 100;
 
@@ -55,9 +55,6 @@ Deno.serve(async (req) => {
         "@page": String(page),
         "@order": "updateTimestamp DESC",
         "status": "EQ(1)",
-        // Expand scheduled occurrences across the requested future window.
-        "date_from": now.toISOString().slice(0, 10),
-        "date_to": until,
       });
       const response = await fetch(API + "?" + query.toString(), {
         headers: { "Accept": "application/json" },
