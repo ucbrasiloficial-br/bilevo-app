@@ -227,7 +227,7 @@ class _MainShellState extends State<MainShell> {
   }
 
   void _chooseCity() {
-    const cities = ['Manaus', 'Brasília'];
+    const cities = ['Manaus', 'Brasília', 'São Paulo', 'Rio de Janeiro', 'Belo Horizonte', 'Fortaleza', 'Recife', 'Salvador', 'Curitiba', 'Porto Alegre'];
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: panel,
@@ -1128,31 +1128,29 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
     if (importingTicketmaster) return;
     setState(() => importingTicketmaster = true);
     try {
-      var seen = 0;
-      var added = 0;
-      for (final city in ['Manaus', 'Brasília']) {
-        final result = await Supabase.instance.client.functions.invoke(
-          'import-ticketmaster',
-          body: {'city': city, 'page': 0},
-        );
-        final payload = result.data;
-        if (result.status < 200 || result.status >= 300) {
-          final message = payload is Map ? (payload['error'] ?? 'Falha na importação') : 'Falha na importação';
-          throw Exception('$city: $message');
-        }
-        if (payload is Map) {
-          seen += int.tryParse(payload['items_seen'].toString()) ?? 0;
-          added += int.tryParse(payload['imported'].toString()) ?? 0;
-        }
+      const cities = ['Manaus', 'Brasília', 'São Paulo', 'Rio de Janeiro', 'Belo Horizonte', 'Fortaleza', 'Recife', 'Salvador', 'Curitiba', 'Porto Alegre'];
+      final result = await Supabase.instance.client.functions.invoke(
+        'import-ticketmaster',
+        body: {'cities': cities, 'page': 0},
+      );
+      final payload = result.data;
+      if (result.status < 200 || result.status >= 300) {
+        final message = payload is Map ? (payload['error'] ?? 'Falha na importação') : 'Falha na importação';
+        throw Exception(message);
       }
+      final seen = payload is Map ? (int.tryParse(payload['items_seen'].toString()) ?? 0) : 0;
+      final added = payload is Map ? (int.tryParse(payload['imported'].toString()) ?? 0) : 0;
+      final byCity = payload is Map && payload['by_city'] is List
+          ? (payload['by_city'] as List).map((row) => '${row['city']}: ${row['items_seen']}').join(' · ')
+          : '';
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        duration: const Duration(seconds: 10),
-        content: Text('Ticketmaster: $seen evento(s) recebidos nas duas cidades; $added registro(s) enviados para revisão.'),
+        duration: const Duration(seconds: 12),
+        content: Text('Ticketmaster: $seen encontrados; $added enviados para revisão. $byCity'),
       ));
       await _loadPendingEvents();
     } catch (error) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(duration: const Duration(seconds: 10), content: Text('Falha na consulta Ticketmaster: $error')),
+        SnackBar(duration: const Duration(seconds: 12), content: Text('Falha na busca de eventos: $error')),
       );
     } finally { if (mounted) setState(() => importingTicketmaster = false); }
   }
@@ -1340,11 +1338,18 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
       }).eq('id', id);
       if (decision == 'approved') {
         final cityRaw = (event['city'] ?? '').toString().trim();
-        final cityLower = cityRaw.toLowerCase();
-        final cityName = cityLower == 'manaus' ? 'Manaus' : (cityLower == 'brasília' || cityLower == 'brasilia' ? 'Brasília' : '');
+        const cityStates = <String, String>{
+          'manaus': 'Manaus|AM', 'brasília': 'Brasília|DF', 'brasilia': 'Brasília|DF',
+          'são paulo': 'São Paulo|SP', 'sao paulo': 'São Paulo|SP',
+          'rio de janeiro': 'Rio de Janeiro|RJ', 'belo horizonte': 'Belo Horizonte|MG',
+          'fortaleza': 'Fortaleza|CE', 'recife': 'Recife|PE', 'salvador': 'Salvador|BA',
+          'curitiba': 'Curitiba|PR', 'porto alegre': 'Porto Alegre|RS',
+        };
+        final cityInfo = cityStates[cityRaw.toLowerCase()]?.split('|');
+        final cityName = cityInfo == null ? '' : cityInfo[0];
         final startsRaw = event['starts_at']?.toString();
         final starts = startsRaw == null ? null : DateTime.tryParse(startsRaw);
-        final state = cityName == 'Manaus' ? 'AM' : 'DF';
+        final state = cityInfo == null ? '' : cityInfo[1];
         final sourceUrl = (event['source_url'] ?? '').toString();
         if (cityName.isNotEmpty && starts != null && sourceUrl.startsWith('https://')) {
           final dateLabel = DateTime.parse(starts.toUtc().toIso8601String()).toLocal().toString();
@@ -1425,10 +1430,10 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
                 icon: importingTicketmaster
                   ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                   : const Icon(Icons.travel_explore_rounded),
-                label: Text(importingTicketmaster ? 'Consultando Ticketmaster...' : 'Buscar eventos na Ticketmaster · Manaus e Brasília'),
+                label: Text(importingTicketmaster ? 'Consultando fontes...' : 'Buscar eventos em 10 capitais brasileiras'),
               )),
               const SizedBox(height: 8),
-              const Text('A consulta usa a Discovery API. É necessário configurar TICKETMASTER_API_KEY nos segredos das Edge Functions. Os registros entram primeiro na fila de revisão e só depois podem aparecer na agenda informativa.', style: TextStyle(color: muted, fontSize: 11, height: 1.45)),
+              const Text('Busca em até 10 capitais e até 200 resultados por cidade, conforme cobertura da fonte. Requer TICKETMASTER_API_KEY nos segredos das Edge Functions. Os registros entram na revisão; não representam estoque nem venda de ingressos.', style: TextStyle(color: muted, fontSize: 11, height: 1.45)),
               const SizedBox(height: 12),
               if (sources.isEmpty)
                 const Text('Nenhuma fonte cadastrada. Adicione um feed público e confiável.',
