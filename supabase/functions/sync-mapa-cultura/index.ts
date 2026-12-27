@@ -5,7 +5,7 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
-const API = "https://saas.mapas.cultura.gov.br/api/event/find";
+const API = "https://mapas.cultura.gov.br/api/event/find";
 const MAX_PAGES = 5;
 const PAGE_SIZE = 100;
 
@@ -55,6 +55,9 @@ Deno.serve(async (req) => {
         "@page": String(page),
         "@order": "updateTimestamp DESC",
         "status": "EQ(1)",
+        // Expand scheduled occurrences across the requested future window.
+        "date_from": now.toISOString().slice(0, 10),
+        "date_to": until,
       });
       const response = await fetch(API + "?" + query.toString(), {
         headers: { "Accept": "application/json" },
@@ -100,8 +103,8 @@ Deno.serve(async (req) => {
 
           rows.push({
             source_key: "mapa-cultura-manaus-" + id + "-" + occurrenceId,
-            source_name: "Mapa da Cultura — Ministério da Cultura",
-            source_url: "https://saas.mapas.cultura.gov.br/evento/" + encodeURIComponent(id) + "/",
+            source_name: "Mapa da Cultura — Ministério da Cultura (CC BY)",
+            source_url: "https://mapas.cultura.gov.br/evento/" + encodeURIComponent(id) + "/",
             title,
             description: description || "Evento cultural publicado no Mapa da Cultura. Consulte a fonte original para confirmar detalhes.",
             category,
@@ -140,7 +143,7 @@ Deno.serve(async (req) => {
       items_seen: seen,
       items_matching: unique.length,
       items_saved: inserted,
-      note: "Eventos publicados na fonte e localizados em Manaus são adicionados à agenda informativa. Classificação etária, entrada e disponibilidade precisam ser confirmadas na fonte. Nenhum ingresso ou venda é criado.",
+      note: "Dados consultados na API pública do Mapa da Cultura. Atribuição: Mapa da Cultura / Ministério da Cultura (licença CC BY indicada no Portal Brasileiro de Dados Abertos). Eventos e ocorrências são informativos; confirme data, classificação, entrada e disponibilidade na fonte original. Nenhum ingresso ou venda é criado.",
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Falha inesperada na sincronização.";
