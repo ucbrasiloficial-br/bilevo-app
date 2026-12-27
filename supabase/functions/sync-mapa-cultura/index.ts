@@ -5,7 +5,7 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
-const API = "https://mapa.cultura.gov.br/api/event/find";
+const API = "https://mapas.cultura.gov.br/api/event/find";
 const MAX_PAGES = 5;
 const PAGE_SIZE = 100;
 
@@ -50,6 +50,8 @@ Deno.serve(async (req) => {
   try {
     for (let page = 1; page <= MAX_PAGES; page++) {
       const query = new URLSearchParams({
+        "@type": "json",
+        "@select": "id,name,shortDescription,longDescription,terms,occurrences.{id,_startsOn,_endsOn,_startsAt,_endsAt,space.{name,location}}",
         "@limit": String(PAGE_SIZE),
         "@page": String(page),
         "@order": "updateTimestamp DESC",
@@ -61,8 +63,17 @@ Deno.serve(async (req) => {
         headers: { "Accept": "application/json" },
         signal: AbortSignal.timeout(15000),
       });
-      if (!response.ok) throw new Error("Mapa da Cultura respondeu HTTP " + response.status);
-      const data = await response.json();
+      const contentType = response.headers.get("content-type") ?? "";
+      const responseText = await response.text();
+      if (!response.ok) {
+        throw new Error("Mapa da Cultura respondeu HTTP " + response.status + " (" + contentType + "): " + responseText.slice(0, 180));
+      }
+      if (!contentType.toLowerCase().includes("json") && !responseText.trim().startsWith("[") && !responseText.trim().startsWith("{")) {
+        throw new Error("O endereço oficial do Mapa da Cultura retornou HTML em vez de JSON. HTTP " + response.status + ", tipo " + contentType + ", resposta: " + responseText.slice(0, 120).replace(/\\s+/g, " "));
+      }
+      let data: unknown;
+      try { data = JSON.parse(responseText); }
+      catch { throw new Error("Resposta inválida do Mapa da Cultura: " + responseText.slice(0, 160)); }
       if (!Array.isArray(data)) throw new Error("Resposta da API cultural não está no formato de lista JSON.");
       seen += data.length;
       for (const event of data) {
