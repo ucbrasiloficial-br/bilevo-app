@@ -167,7 +167,6 @@ class _MainShellState extends State<MainShell> {
           ticketNote: 'Consulte o organizador para informações atualizadas. A BILEVO não processa pagamentos nesta versão.',
         ));
       }
-      loaded.sort((a, b) => a.date.compareTo(b.date));
       if (mounted) setState(() => events = loaded);
     } catch (error) {
       if (showError && mounted) {
@@ -1102,20 +1101,26 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
     if (importingTicketmaster) return;
     setState(() => importingTicketmaster = true);
     try {
-      final result = await Supabase.instance.client.functions.invoke(
-        'import-ticketmaster',
-        body: {'city': 'Manaus', 'page': 0},
-      );
-      final payload = result.data;
-      if (result.status < 200 || result.status >= 300) {
-        final message = payload is Map ? (payload['error'] ?? 'Falha na importação') : 'Falha na importação';
-        throw Exception(message);
+      var seen = 0;
+      var added = 0;
+      for (final city in ['Manaus', 'Brasília']) {
+        final result = await Supabase.instance.client.functions.invoke(
+          'import-ticketmaster',
+          body: {'city': city, 'page': 0},
+        );
+        final payload = result.data;
+        if (result.status < 200 || result.status >= 300) {
+          final message = payload is Map ? (payload['error'] ?? 'Falha na importação') : 'Falha na importação';
+          throw Exception('$city: $message');
+        }
+        if (payload is Map) {
+          seen += int.tryParse(payload['items_seen'].toString()) ?? 0;
+          added += int.tryParse(payload['imported'].toString()) ?? 0;
+        }
       }
-      final seen = payload is Map ? (payload['items_seen'] ?? 0) : 0;
-      final added = payload is Map ? (payload['imported'] ?? 0) : 0;
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         duration: const Duration(seconds: 10),
-        content: Text('Ticketmaster: $seen evento(s) recebidos; $added registro(s) enviados para revisão.'),
+        content: Text('Ticketmaster: $seen evento(s) recebidos nas duas cidades; $added registro(s) enviados para revisão.'),
       ));
       await _loadPendingEvents();
     } catch (error) {
@@ -1432,7 +1437,7 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
                 icon: importingTicketmaster
                   ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                   : const Icon(Icons.travel_explore_rounded),
-                label: Text(importingTicketmaster ? 'Consultando Ticketmaster...' : 'Buscar eventos na Ticketmaster · Manaus'),
+                label: Text(importingTicketmaster ? 'Consultando Ticketmaster...' : 'Buscar eventos na Ticketmaster · Manaus e Brasília'),
               )),
               const SizedBox(height: 8),
               const Text('A consulta usa a Discovery API. É necessário configurar TICKETMASTER_API_KEY nos segredos das Edge Functions. Os registros entram primeiro na fila de revisão e só depois podem aparecer na agenda informativa.', style: TextStyle(color: muted, fontSize: 11, height: 1.45)),
