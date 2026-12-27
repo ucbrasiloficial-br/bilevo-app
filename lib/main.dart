@@ -1144,7 +1144,6 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
         content: Text('Mapa da Cultura: $seen registros consultados; $saved eventos salvos na agenda pública.'),
       ));
       await _loadPendingEvents();
-      if (mounted) await _loadPublicDiscoveryCount();
     } catch (error) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(duration: const Duration(seconds: 12), content: Text('Falha na agenda pública: $error')),
