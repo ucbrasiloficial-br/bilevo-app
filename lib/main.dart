@@ -897,9 +897,10 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
       }
       final saved = payload is Map ? (payload['items_saved'] ?? 0) : 0;
       final matched = payload is Map ? (payload['items_matching'] ?? 0) : 0;
+      final seen = payload is Map ? (payload['items_seen'] ?? 0) : 0;
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        duration: const Duration(seconds: 8),
-        content: Text('Agenda atualizada: $saved registro(s) gravado(s); $matched evento(s) compatível(is).'),
+        duration: const Duration(seconds: 12),
+        content: Text('Fonte consultada: $seen evento(s) recebido(s); $matched em Manaus com data futura; $saved salvo(s) na agenda.'),
       ));
       await _loadPendingEvents();
     } catch (error) {
