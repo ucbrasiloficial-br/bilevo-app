@@ -60,6 +60,7 @@ Deno.serve(async (req) => {
         "@limit": String(PAGE_SIZE),
         "@page": String(page),
         "@order": "updateTimestamp DESC",
+        "@keyword": "Manaus",
         "status": "EQ(1)",
       });
       const response = await fetch(API + "?" + query.toString(), {
@@ -101,7 +102,7 @@ Deno.serve(async (req) => {
           occurrencesSeen++;
           if (!occurrence || typeof occurrence !== "object") continue;
           const space = occurrence.space && typeof occurrence.space === "object" ? occurrence.space : {};
-          if (!isManausLocation(space as Record<string, unknown>)) continue;
+          if (!isManausLocation(space as Record<string, unknown>, event as Record<string, unknown>)) continue;
           locationMatches++;
 
           const startsAt = parseOccurrenceDate(occurrence, "_startsOn", "_startsAt");
@@ -194,8 +195,11 @@ function parseOccurrenceDate(occurrence: Record<string, unknown>, dateKey: strin
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
-function isManausLocation(space: Record<string, unknown>): boolean {
-  const text = JSON.stringify(space).toLowerCase();
+function isManausLocation(space: Record<string, unknown>, event: Record<string, unknown>): boolean {
+  // The API keyword query narrows results to Manaus; check both event metadata
+  // and occurrence venue because some Mapas installations omit city from space.location.
+  const text = (JSON.stringify(space) + " " + clean(event.name, 500) + " " +
+    clean(event.shortDescription, 1000) + " " + clean(event.longDescription, 1000)).toLowerCase();
   if (text.includes("manaus") || text.includes("amazonas")) return true;
   const loc = space.location && typeof space.location === "object"
     ? space.location as Record<string, unknown> : {};
