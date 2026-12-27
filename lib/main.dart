@@ -142,6 +142,32 @@ class _MainShellState extends State<MainShell> {
           ticketNote: ticketNote,
         );
       }).toList();
+      final ownRows = await Supabase.instance.client
+          .from('events')
+          .select('title, description, category, venue_name, city, state_code, starts_at, terms_url, authorization_reference')
+          .eq('status', 'published')
+          .order('starts_at');
+      for (final row in ownRows) {
+        final city = [row['city'], row['state_code']]
+            .where((v) => v != null && v.toString().isNotEmpty).join(', ');
+        final starts = DateTime.parse(row['starts_at'].toString()).toLocal();
+        final dateLabel = '${starts.day.toString().padLeft(2, '0')}/${starts.month.toString().padLeft(2, '0')}/${starts.year} · ${starts.hour.toString().padLeft(2, '0')}:${starts.minute.toString().padLeft(2, '0')}';
+        loaded.add(EventItem(
+          title: (row['title'] ?? 'Evento').toString(),
+          category: (row['category'] ?? 'EVENTO').toString().toUpperCase(),
+          city: city.isEmpty ? (row['venue_name'] ?? 'Brasil').toString() : city,
+          date: dateLabel,
+          price: 'Consulte o organizador',
+          tag: 'BILEVO',
+          icon: Icons.event_available_rounded,
+          colors: const [Color(0xFF16427D), Color(0xFF287BFF)],
+          description: (row['description'] ?? 'Evento publicado na BILEVO.').toString(),
+          sourceName: 'Organizador verificado na BILEVO',
+          sourceUrl: (row['terms_url'] ?? row['authorization_reference'] ?? '').toString(),
+          ticketNote: 'Consulte o organizador para informações atualizadas. A BILEVO não processa pagamentos nesta versão.',
+        ));
+      }
+      loaded.sort((a, b) => a.date.compareTo(b.date));
       if (mounted) setState(() => events = loaded);
     } catch (error) {
       if (showError && mounted) {
