@@ -50,6 +50,7 @@ Deno.serve(async (req) => {
   let dateMatches = 0;
   let rowsPrepared = 0;
   let sampleShape: Record<string, unknown> | null = null;
+  const dateSamples: Record<string, unknown>[] = [];
   const rows: Record<string, unknown>[] = [];
 
   try {
@@ -104,6 +105,18 @@ Deno.serve(async (req) => {
           const space = occurrence.space && typeof occurrence.space === "object" ? occurrence.space : {};
           if (!isManausLocation(space as Record<string, unknown>, event as Record<string, unknown>)) continue;
           locationMatches++;
+          if (dateSamples.length < 5) {
+            const raw = occurrence as Record<string, unknown>;
+            dateSamples.push({
+              event: clean((event as Record<string, unknown>).name, 120),
+              occurrence_fields: Object.keys(raw),
+              starts_on: raw._startsOn ?? null,
+              starts_at: raw._startsAt ?? null,
+              ends_on: raw._endsOn ?? null,
+              ends_at: raw._endsAt ?? null,
+              rule: raw.rule ?? null,
+            });
+          }
 
           const startsAt = parseOccurrenceDate(occurrence, "_startsOn", "_startsAt");
           if (!startsAt || startsAt.getTime() < now.getTime() - 86400000 || startsAt > untilDate) continue;
@@ -173,6 +186,7 @@ Deno.serve(async (req) => {
         date_matches: dateMatches,
         rows_prepared: rowsPrepared,
         sample_shape: sampleShape,
+        date_samples: dateSamples,
       },
       note: "Dados consultados na API pública do Mapa da Cultura. Atribuição: Mapa da Cultura / Ministério da Cultura (licença CC BY indicada no Portal Brasileiro de Dados Abertos). Eventos e ocorrências são informativos; confirme data, classificação, entrada e disponibilidade na fonte original. Nenhum ingresso ou venda é criado.",
     });
