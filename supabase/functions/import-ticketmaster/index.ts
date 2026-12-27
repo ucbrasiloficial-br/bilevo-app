@@ -113,13 +113,14 @@ Deno.serve(async (req) => {
         });
 
       if (rows.length) {
-        const { error } = await adminClient.from("imported_events").upsert(rows, {
+        const { data: insertedRows, error } = await adminClient.from("imported_events").upsert(rows, {
           onConflict: "provider,provider_event_id",
-          ignoreDuplicates: false,
-        });
+          ignoreDuplicates: true,
+        }).select("id");
         if (error) return json({ error: "Could not save imported events", city }, 500);
-        cityImported += rows.length;
-        totalImported += rows.length;
+        const insertedCount = insertedRows?.length ?? 0;
+        cityImported += insertedCount;
+        totalImported += insertedCount;
       }
       if (page + 1 >= Number(payload?.page?.totalPages ?? 0)) break;
       await new Promise((resolve) => setTimeout(resolve, 250));
