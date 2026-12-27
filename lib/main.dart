@@ -849,6 +849,35 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
     } finally { if (mounted) setState(() => processing.remove(id)); }
   }
 
+  Future<void> _runSourceImport(Map<String, dynamic> source) async {
+    final id = source['id'].toString();
+    setState(() => processing.add(id));
+    try {
+      final result = await Supabase.instance.client.functions.invoke(
+        'import-event-sources',
+        body: {'source_id': id},
+      );
+      final payload = result.data;
+      if (result.status < 200 || result.status >= 300) {
+        final message = payload is Map ? (payload['error'] ?? 'Falha na importação') : 'Falha na importação';
+        throw Exception(message);
+      }
+      final added = payload is Map ? (payload['items_added'] ?? 0) : 0;
+      final seen = payload is Map ? (payload['items_seen'] ?? 0) : 0;
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Importação concluída: $added novo(s) registro(s), $seen item(ns) analisado(s).'),
+      ));
+      await _loadPendingEvents();
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Não foi possível importar: $error')),
+      );
+      await _loadPendingEvents();
+    } finally {
+      if (mounted) setState(() => processing.remove(id));
+    }
+  }
+
   Future<void> _addSource() async {
     final name = TextEditingController();
     final url = TextEditingController();
@@ -1103,9 +1132,17 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
           value: enabled,
           onChanged: busy ? null : (value) => _toggleSource(source, value),
           title: const Text('Fonte habilitada', style: TextStyle(fontSize: 12)),
-          subtitle: const Text('Apenas configuração; a importação é executada no servidor.',
+          subtitle: const Text('Feeds habilitados podem ser importados para revisão.',
             style: TextStyle(color: muted, fontSize: 10)),
         ),
+        if (enabled && source['source_type'] != 'manual')
+          SizedBox(width: double.infinity, child: OutlinedButton.icon(
+            onPressed: busy ? null : () => _runSourceImport(source),
+            icon: busy
+              ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.sync_rounded, size: 17),
+            label: const Text('Importar agora'),
+          )),
       ]),
     );
   }
