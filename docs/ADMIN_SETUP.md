@@ -24,9 +24,13 @@ where u.id = p.id
 
 4. Confirme que exatamente uma linha foi atualizada. Não promova usuários desconhecidos.
 
-## 3. Importação de eventos
+## 3. Importação de eventos por feeds públicos
 
-A migração cria `event_sources` para cadastrar fontes RSS, Atom, JSON API ou registros manuais, e `event_import_runs` para registrar execuções. As fontes começam desativadas e exigem revisão. Um processo servidor-side ainda precisa ser conectado a cada fonte real; não existe uma API pública universal que permita importar automaticamente o inventário de todas as bilheterias.
+A função `import-event-sources` busca manualmente uma fonte RSS, Atom ou JSON API habilitada, valida HTTPS e endereço público, bloqueia redirecionamentos, limita a resposta a 1,5 MB e registra a execução em `event_import_runs`. Os itens importados são gravados em `imported_events` como `pending`; duplicatas pelo par fonte/ID externo são ignoradas. Fontes `manual` não são buscadas.
+
+Para publicar a função, configure no Supabase Edge Functions os secrets `SUPABASE_URL`, `SUPABASE_ANON_KEY` e `SUPABASE_SERVICE_ROLE_KEY` (a chave service role somente no servidor) e faça o deploy de `supabase/functions/import-event-sources`. A função exige JWT válido e perfil `admin`. No painel, habilite apenas feeds públicos cuja origem e termos você verificou; depois use **Importar agora**. O suporte JSON aceita um array ou as propriedades `events`, `items` ou `data`; RSS e Atom usam os campos comuns de título, link, ID e data.
+
+A execução é manual nesta etapa; não há agendamento automático. A importação de metadados públicos não consulta nem importa estoque, preço confirmado ou autorização de venda de bilheterias.
 
 ## 4. Segurança de vendas
 
