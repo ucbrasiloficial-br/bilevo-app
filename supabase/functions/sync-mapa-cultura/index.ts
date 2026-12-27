@@ -5,7 +5,7 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
-const API = "https://mapas.cultura.gov.br/api/event/find";
+const API = "https://saas.mapas.cultura.gov.br/api/event/find";
 const MAX_PAGES = 5;
 const PAGE_SIZE = 100;
 
@@ -51,13 +51,11 @@ Deno.serve(async (req) => {
     for (let page = 1; page <= MAX_PAGES; page++) {
       const query = new URLSearchParams({
         "@type": "json",
-        "@select": "id,name,shortDescription,longDescription,terms,occurrences.{id,_startsOn,_endsOn,_startsAt,_endsAt,space.{name,location}}",
+        "@select": "id,name,shortDescription,longDescription,terms,status,occurrences.{id,_startsOn,_endsOn,_startsAt,_endsAt,space.{name,location},rule}",
         "@limit": String(PAGE_SIZE),
         "@page": String(page),
         "@order": "updateTimestamp DESC",
         "status": "EQ(1)",
-        "date_from": from,
-        "date_to": until,
       });
       const response = await fetch(API + "?" + query.toString(), {
         headers: { "Accept": "application/json" },
@@ -83,8 +81,7 @@ Deno.serve(async (req) => {
           if (!occurrence || typeof occurrence !== "object") continue;
           const space = occurrence.space && typeof occurrence.space === "object" ? occurrence.space : {};
           const locationText = JSON.stringify(space);
-          if (!/manaus/i.test(locationText)) continue;
-          if (!hasExplicitFreeRating(event)) continue;
+          if (!isManausLocation(space)) continue;
 
           const startsAt = parseOccurrenceDate(occurrence, "_startsOn", "_startsAt");
           if (!startsAt || startsAt.getTime() < now.getTime() - 86400000 || startsAt > untilDate) continue;
@@ -118,7 +115,7 @@ Deno.serve(async (req) => {
             date_label: dateLabel,
             entry_type: "unknown",
             ticket_status: "not_applicable",
-            ticket_note: "Classificação etária livre informada na fonte. Entrada, vagas e condições devem ser confirmadas diretamente com a organização.",
+            ticket_note: "Classificação etária, entrada e disponibilidade não foram confirmadas pelo BILEVO. Consulte a fonte oficial antes de comparecer.",
             active: true,
             last_verified_at: now.toISOString(),
             updated_at: now.toISOString(),
@@ -145,7 +142,7 @@ Deno.serve(async (req) => {
       items_seen: seen,
       items_matching: unique.length,
       items_saved: inserted,
-      note: "Somente eventos publicados em Manaus com classificação etária explicitamente livre são adicionados à agenda informativa. Nenhum ingresso ou venda é criado.",
+      note: "Eventos publicados na fonte e localizados em Manaus são adicionados à agenda informativa. Classificação etária, entrada e disponibilidade precisam ser confirmadas na fonte. Nenhum ingresso ou venda é criado.",
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Falha inesperada na sincronização.";
@@ -166,7 +163,20 @@ function parseOccurrenceDate(occurrence: Record<string, unknown>, dateKey: strin
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
-function hasExplicitFreeRating(event: Record<string, unknown>): boolean {
+function isManausLocation(space: Record<string, unknown>): boolean {
+  const text = JSON.stringify(space).toLowerCase();
+  if (text.includes("manaus") || text.includes("amazonas")) return true;
+  const loc = space.location && typeof space.location === "object"
+    ? space.location as Record<string, unknown> : {};
+  const lat = Number(loc.latitude ?? loc.lat);
+  const lon = Number(loc.longitude ?? loc.lng ?? loc.lon);
+  // Approximate metropolitan Manaus bounding box; avoids treating all Brazil
+  // records as Manaus when the API only provides coordinates.
+  return Number.isFinite(lat) && Number.isFinite(lon)
+    && lat >= -3.8 && lat <= -2.2 && lon >= -60.8 && lon <= -59.2;
+}
+
+
   const values: string[] = [];
   const walk = (value: unknown, key = "") => {
     if (!value || typeof value !== "object") return;
