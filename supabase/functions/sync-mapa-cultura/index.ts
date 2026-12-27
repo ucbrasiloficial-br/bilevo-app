@@ -41,7 +41,6 @@ Deno.serve(async (req) => {
   const db = createClient(url, service);
 
   const now = new Date();
-  const from = now.toISOString().slice(0, 10);
   const untilDate = new Date(now.getTime() + 180 * 86400000);
   const until = untilDate.toISOString().slice(0, 10);
   let seen = 0;
@@ -80,8 +79,7 @@ Deno.serve(async (req) => {
         for (const occurrence of occurrences) {
           if (!occurrence || typeof occurrence !== "object") continue;
           const space = occurrence.space && typeof occurrence.space === "object" ? occurrence.space : {};
-          const locationText = JSON.stringify(space);
-          if (!isManausLocation(space)) continue;
+          if (!isManausLocation(space as Record<string, unknown>)) continue;
 
           const startsAt = parseOccurrenceDate(occurrence, "_startsOn", "_startsAt");
           if (!startsAt || startsAt.getTime() < now.getTime() - 86400000 || startsAt > untilDate) continue;
@@ -103,7 +101,7 @@ Deno.serve(async (req) => {
           rows.push({
             source_key: "mapa-cultura-manaus-" + id + "-" + occurrenceId,
             source_name: "Mapa da Cultura — Ministério da Cultura",
-            source_url: "https://mapa.cultura.gov.br/evento/" + encodeURIComponent(id) + "/",
+            source_url: "https://saas.mapas.cultura.gov.br/evento/" + encodeURIComponent(id) + "/",
             title,
             description: description || "Evento cultural publicado no Mapa da Cultura. Consulte a fonte original para confirmar detalhes.",
             category,
