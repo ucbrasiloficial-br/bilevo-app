@@ -31,7 +31,7 @@ class _TicketingPageState extends State<TicketingPage>{
  }
  Future<void> _addLot()async{
   name.clear();price.clear();fee.text='0';stock.clear();kind='paid';final form=GlobalKey<FormState>();
-  final ok=await showModalBottomSheet<bool>(context:context,isScrollControlled:true,backgroundColor=_panel,builder:(ctx)=>StatefulBuilder(builder:(ctx,ss)=>Padding(
+  final ok=await showModalBottomSheet<bool>(context:context,isScrollControlled:true,backgroundColor:_panel,builder:(ctx)=>StatefulBuilder(builder:(ctx,ss)=>Padding(
    padding:EdgeInsets.fromLTRB(20,20,20,MediaQuery.of(ctx).viewInsets.bottom+20),
    child:SingleChildScrollView(child:Form(key:form,child:Column(mainAxisSize:MainAxisSize.min,children:[
     const Text('Novo lote',style:TextStyle(fontSize:20,fontWeight:FontWeight.bold)),
