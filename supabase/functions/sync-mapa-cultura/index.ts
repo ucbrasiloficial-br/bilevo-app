@@ -143,7 +143,7 @@ function parseOccurrenceDate(occurrence: Record<string, unknown>, dateKey: strin
   const date = clean(occurrence[dateKey], 30);
   if (!date) return null;
   const time = clean(occurrence[timeKey], 20);
-  const parsed = new Date(time ? date + "T" + time : date);
+  const parsed = new Date(time ? date + "T" + time + "-04:00" : date + "T00:00:00-04:00");
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
