@@ -25,8 +25,12 @@ Deno.serve(async (req) => {
 
     const body = await req.json();
     const orderId = body?.order_id;
+    const suppliedPaymentId = body?.payment_id;
     if (typeof orderId !== "string" || !/^[0-9a-f-]{36}$/i.test(orderId)) {
       return reply({ error: "Pedido inválido." }, 400);
+    }
+    if (suppliedPaymentId != null && !/^\\d{5,25}$/.test(String(suppliedPaymentId))) {
+      return reply({ error: "ID de pagamento inválido." }, 400);
     }
 
     const admin = createClient(url, service);
@@ -62,6 +66,11 @@ Deno.serve(async (req) => {
     let paymentId = order.provider_payment_id
       ? String(order.provider_payment_id)
       : String(latestTransaction?.provider_payment_id ?? "");
+
+    // Permite recuperar uma cobrança já paga informando o ID numérico do comprovante.
+    // A consulta só é aceita se o Mercado Pago confirmar a referência externa e o valor
+    // pertencentes ao pedido autenticado; nunca confiar apenas no ID enviado pelo cliente.
+    if (!paymentId && suppliedPaymentId) paymentId = String(suppliedPaymentId);
 
     // Se o ID não foi persistido no banco, recupera o pagamento pela referência
     // externa única do pedido. Isso também permite reconciliar pagamentos já feitos.
