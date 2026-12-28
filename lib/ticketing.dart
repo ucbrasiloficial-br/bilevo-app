@@ -128,13 +128,14 @@ class _MyTicketsPageState extends State<MyTicketsPage>{
  }
  @override Widget build(BuildContext context){
   if(Supabase.instance.client.auth.currentUser==null)return const Center(child:Text('Entre na sua conta para consultar seus ingressos.',style:TextStyle(color:_muted)));
-  return SafeArea(child:RefreshIndicator(onRefresh:_load,child:loading?const Center(child:CircularProgressIndicator()):tickets.isEmpty?const Center(child:Text('Seus ingressos confirmados aparecerão aqui.',style:TextStyle(color:_muted))):ListView(padding:const EdgeInsets.all(18),children:[
+  return SafeArea(child:RefreshIndicator(onRefresh:_load,child:loading?const Center(child:CircularProgressIndicator()):ListView(padding:const EdgeInsets.all(18),children:[
    const Text('Meus ingressos',style:TextStyle(fontSize:28,fontWeight:FontWeight.w800)),
    const SizedBox(height:10),
    SizedBox(width:double.infinity,child:OutlinedButton.icon(
     onPressed:recovering?null:_recoverPix,
     icon:recovering?const SizedBox(width:16,height:16,child:CircularProgressIndicator(strokeWidth:2)):const Icon(Icons.sync),
     label:Text(recovering?'Consultando pagamento...':'Recuperar meu Pix de R\$ 0,50'))),
+   if(tickets.isEmpty)const Padding(padding:EdgeInsets.only(top:28),child:Text('Seus ingressos confirmados aparecerão aqui.',textAlign:TextAlign.center,style:TextStyle(color:_muted))),
    ...tickets.map((t){
     final e=t['events'] is Map?Map<String,dynamic>.from(t['events']):<String,dynamic>{},lot=t['ticket_types'] is Map?Map<String,dynamic>.from(t['ticket_types']):<String,dynamic>{},qr=(t['qr_code_payload']??'').toString();
     return Container(margin:const EdgeInsets.only(top:14),padding:const EdgeInsets.all(15),decoration:BoxDecoration(color:_panel,borderRadius:BorderRadius.circular(16)),child:Column(children:[
