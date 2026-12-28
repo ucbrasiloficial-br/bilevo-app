@@ -110,7 +110,28 @@ Deno.serve(async (req) => {
     }
 
     const tx = payment.point_of_interaction?.transaction_data ?? {};
-    if (!payment.id || !tx.qr_code || !tx.qr_code_base64) {
+    const returnedOrderId = String(payment.external_reference ?? "");
+    const returnedAmountCents = Math.round(Number(payment.transaction_amount ?? 0) * 100);
+    const returnedCurrency = String(payment.currency_id ?? "");
+    if (String(payment.id ?? "").length === 0 ||
+        returnedOrderId !== orderId ||
+        returnedAmountCents !== total ||
+        returnedCurrency !== "BRL") {
+      console.error("Resposta do Mercado Pago não corresponde ao pedido BILEVO", {
+        orderId,
+        paymentId: payment.id ?? null,
+        returnedOrderId,
+        returnedAmountCents,
+        returnedCurrency,
+      });
+      return reply({
+        error: "O Mercado Pago retornou dados que não correspondem ao pedido. Não tente pagar novamente; solicite a conferência.",
+        order_id: orderId,
+        payment_id: payment.id ? String(payment.id) : null,
+      }, 502);
+    }
+
+    if (!tx.qr_code || !tx.qr_code_base64) {
       console.error("Mercado Pago não retornou QR Pix completo", orderId, payment);
       return reply({
         error: "O Mercado Pago não retornou os dados completos do QR Code.",
