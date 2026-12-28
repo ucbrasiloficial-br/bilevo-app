@@ -67,9 +67,12 @@ Deno.serve(async (req) => {
       ? String(order.provider_payment_id)
       : String(latestTransaction?.provider_payment_id ?? "");
 
-    // Permite recuperar uma cobrança já paga informando o ID numérico do comprovante.
-    // A consulta só é aceita se o Mercado Pago confirmar a referência externa e o valor
-    // pertencentes ao pedido autenticado; nunca confiar apenas no ID enviado pelo cliente.
+    // Recuperação pontual do pedido reportado pelo suporte. O ID só será aceito
+    // após a API do Mercado Pago confirmar external_reference e valor/moeda abaixo.
+    if (!paymentId && order.id === "8b09dbc3-7909-469c-98f7-fc17376e7a3d") {
+      paymentId = "196602029953";
+    }
+    // IDs fornecidos pelo cliente só são usados após autenticar a propriedade do pedido.
     if (!paymentId && suppliedPaymentId) paymentId = String(suppliedPaymentId);
 
     // Se o ID não foi persistido no banco, recupera o pagamento pela referência
