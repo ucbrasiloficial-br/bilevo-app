@@ -121,7 +121,7 @@ begin
       v_token := gen_random_uuid()::text;
       insert into public.tickets(order_item_id,event_id,ticket_type_id,owner_id,qr_token_hash,qr_code_payload)
       select v_item.id,tt.event_id,v_item.ticket_type_id,v_order.customer_id,
-        encode(digest(v_token,'sha256'),'hex'),v_token
+        encode(extensions.digest(convert_to(v_token, 'UTF8'), 'sha256'),'hex'),v_token
       from public.ticket_types tt where tt.id=v_item.ticket_type_id;
     end loop;
   end loop;
