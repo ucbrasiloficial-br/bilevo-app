@@ -41,8 +41,20 @@ Deno.serve(async (req) => {
       .maybeSingle();
 
     if (orderError) {
-      console.error("Falha ao consultar pedido para recuperação", orderId, orderError);
-      return reply({ error: "Falha ao consultar o pedido.", diagnostic: "order_query_error" }, 500);
+      console.error("Falha ao consultar pedido para recuperação", orderId, {
+        code: orderError.code,
+        message: orderError.message,
+        details: orderError.details,
+        hint: orderError.hint,
+      });
+      return reply({
+        error: "Falha ao consultar o pedido.",
+        diagnostic: "order_query_error",
+        database_code: orderError.code ?? null,
+        database_message: orderError.message ?? null,
+        database_details: orderError.details ?? null,
+        database_hint: orderError.hint ?? null,
+      }, 500);
     }
     if (!order) {
       console.error("Pedido não existe na consulta administrativa", orderId);
