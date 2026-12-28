@@ -29,7 +29,7 @@ Deno.serve(async (req) => {
     if (typeof orderId !== "string" || !/^[0-9a-f-]{36}$/i.test(orderId)) {
       return reply({ error: "Pedido inválido." }, 400);
     }
-    if (suppliedPaymentId != null && !/^\\d{5,25}$/.test(String(suppliedPaymentId))) {
+    if (suppliedPaymentId != null && !/^[0-9]{5,25}$/.test(String(suppliedPaymentId))) {
       return reply({ error: "ID de pagamento inválido." }, 400);
     }
 
@@ -98,11 +98,6 @@ Deno.serve(async (req) => {
       ? String(order.provider_payment_id)
       : String(latestTransaction?.provider_payment_id ?? "");
 
-    // Recuperação pontual do pedido reportado pelo suporte. O ID só será aceito
-    // após a API do Mercado Pago confirmar external_reference e valor/moeda abaixo.
-    if (!paymentId && order.id === "8b09dbc3-7909-469c-98f7-fc17376e7a3d") {
-      paymentId = "196602029953";
-    }
     // IDs fornecidos pelo cliente só são usados após autenticar a propriedade do pedido.
     if (!paymentId && suppliedPaymentId) paymentId = String(suppliedPaymentId);
 
@@ -201,7 +196,7 @@ Deno.serve(async (req) => {
               }, 500);
             }
           } else {
-            await admin.from("payment_transactions").upsert({
+            const { error: pendingTxError } = await admin.from("payment_transactions").upsert({
               order_id: order.id,
               provider: "mercado_pago",
               provider_payment_id: paymentId,
@@ -213,14 +208,29 @@ Deno.serve(async (req) => {
               updated_at: new Date().toISOString(),
             }, { onConflict: "provider,provider_payment_id" });
 
+            if (pendingTxError) {
+              console.error("Falha ao atualizar transação não aprovada", order.id, pendingTxError);
+              return reply({ error: "Não foi possível atualizar a transação." }, 500);
+            }
+
             if (["rejected", "cancelled", "refunded", "chargeback"].includes(status)) {
-              await admin.rpc("bilevo_mark_order_failed", {
+              const { error: failedError } = await admin.rpc("bilevo_mark_order_failed", {
                 p_order_id: order.id,
                 p_status: status,
                 p_payment_id: paymentId,
               });
+              if (failedError) {
+                console.error("Falha ao atualizar pedido não aprovado", order.id, failedError);
+                return reply({ error: "Não foi possível atualizar o pedido." }, 500);
+              }
             } else {
-              await admin.from("orders").update({ payment_status: "pending" }).eq("id", order.id);
+              const { error: pendingOrderError } = await admin.from("orders")
+                .update({ payment_status: "pending", provider_payment_id: paymentId })
+                .eq("id", order.id);
+              if (pendingOrderError) {
+                console.error("Falha ao atualizar pedido pendente", order.id, pendingOrderError);
+                return reply({ error: "Não foi possível atualizar o pedido." }, 500);
+              }
             }
           }
         } else {
