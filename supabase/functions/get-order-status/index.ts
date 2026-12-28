@@ -1,19 +1,152 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-const cors={"Access-Control-Allow-Origin":Deno.env.get("APP_ORIGIN")??"*","Access-Control-Allow-Headers":"authorization, x-client-info, apikey, content-type","Access-Control-Allow-Methods":"POST, OPTIONS"};
-const reply=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{...cors,"Content-Type":"application/json"}});
-Deno.serve(async(req)=>{
- if(req.method==="OPTIONS")return new Response("ok",{headers:cors});
- if(req.method!=="POST")return reply({error:"Method not allowed"},405);
- try{
-  const authorization=req.headers.get("Authorization");if(!authorization)return reply({error:"Unauthorized"},401);
-  const url=Deno.env.get("SUPABASE_URL")!,anon=Deno.env.get("SUPABASE_ANON_KEY")!,service=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-  const userClient=createClient(url,anon,{global:{headers:{Authorization:authorization}}});
-  const {data:userData,error:userError}=await userClient.auth.getUser();
-  if(userError||!userData.user)return reply({error:"Unauthorized"},401);
-  const {order_id}=await req.json();if(typeof order_id!=="string"||!/^[0-9a-f-]{36}$/i.test(order_id))return reply({error:"Pedido inválido."},400);
-  const admin=createClient(url,service);
-  const {data:order,error}=await admin.from("orders").select("id,status,payment_status,total_cents,paid_at").eq("id",order_id).eq("customer_id",userData.user.id).maybeSingle();
-  if(error||!order)return reply({error:"Pedido não encontrado."},404);
-  return reply({order_id:order.id,status:order.status,payment_status:order.payment_status,total_cents:order.total_cents,paid_at:order.paid_at});
- }catch{return reply({error:"Erro ao consultar pedido."},500);}
+
+const cors = {
+  "Access-Control-Allow-Origin": Deno.env.get("APP_ORIGIN") ?? "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+const reply = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), { status, headers: { ...cors, "Content-Type": "application/json" } });
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  if (req.method !== "POST") return reply({ error: "Method not allowed" }, 405);
+
+  try {
+    const authorization = req.headers.get("Authorization");
+    if (!authorization) return reply({ error: "Unauthorized" }, 401);
+
+    const url = Deno.env.get("SUPABASE_URL")!;
+    const anon = Deno.env.get("SUPABASE_ANON_KEY")!;
+    const service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+    const userClient = createClient(url, anon, { global: { headers: { Authorization: authorization } } });
+    const { data: userData, error: userError } = await userClient.auth.getUser();
+    if (userError || !userData.user) return reply({ error: "Unauthorized" }, 401);
+
+    const body = await req.json();
+    const orderId = body?.order_id;
+    if (typeof orderId !== "string" || !/^[0-9a-f-]{36}$/i.test(orderId)) {
+      return reply({ error: "Pedido inválido." }, 400);
+    }
+
+    const admin = createClient(url, service);
+    const { data: order, error: orderError } = await admin
+      .from("orders")
+      .select("id,status,payment_status,total_cents,currency,paid_at,provider_payment_id,customer_id")
+      .eq("id", orderId)
+      .eq("customer_id", userData.user.id)
+      .maybeSingle();
+
+    if (orderError || !order) return reply({ error: "Pedido não encontrado." }, 404);
+
+    // A tela consulta este endpoint periodicamente. Não dependa exclusivamente do webhook:
+    // consulte o pagamento diretamente no Mercado Pago e reconcilie o pedido com segurança.
+    const accessToken = Deno.env.get("MERCADOPAGO_ACCESS_TOKEN");
+    const paymentId = order.provider_payment_id ? String(order.provider_payment_id) : "";
+
+    if (order.status !== "paid" && paymentId && accessToken) {
+      const mpResponse = await fetch(
+        `https://api.mercadopago.com/v1/payments/${encodeURIComponent(paymentId)}`,
+        { headers: { Authorization: `Bearer ${accessToken}` } },
+      );
+
+      if (mpResponse.ok) {
+        const payment = await mpResponse.json();
+        const externalOrderId = String(payment.external_reference ?? payment.metadata?.bilevo_order_id ?? "");
+
+        // Confirma que a transação consultada pertence exatamente a este pedido.
+        if (String(payment.id) === paymentId && externalOrderId === order.id) {
+          const providerStatus = String(payment.status ?? "pending");
+          const status =
+            providerStatus === "approved" ? "approved" :
+            providerStatus === "rejected" ? "rejected" :
+            providerStatus === "cancelled" ? "cancelled" :
+            providerStatus === "refunded" ? "refunded" :
+            providerStatus === "charged_back" ? "chargeback" : "pending";
+
+          const amountCents = Math.round(Number(payment.transaction_amount ?? 0) * 100);
+          const currency = String(payment.currency_id ?? "BRL");
+
+          if (status === "approved") {
+            if (currency !== String(order.currency ?? "BRL") || amountCents !== Number(order.total_cents)) {
+              console.error("Pagamento aprovado com valor/moeda divergente", order.id, paymentId);
+              return reply({ error: "O pagamento foi localizado, mas precisa de conferência do valor." }, 409);
+            }
+
+            const { error: txError } = await admin.from("payment_transactions").upsert({
+              order_id: order.id,
+              provider: "mercado_pago",
+              provider_payment_id: paymentId,
+              payment_method: payment.payment_method_id ?? "pix",
+              status: "approved",
+              amount_cents: amountCents,
+              currency,
+              provider_payload: payment,
+              paid_at: payment.date_approved ?? new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+            }, { onConflict: "provider,provider_payment_id" });
+
+            if (txError) {
+              console.error("Falha ao registrar transação aprovada", txError);
+              return reply({ error: "Pagamento aprovado; falha ao registrar a transação." }, 500);
+            }
+
+            const { data: finalized, error: finalizeError } = await admin.rpc(
+              "bilevo_finalize_paid_order",
+              { p_order_id: order.id, p_provider_payment_id: paymentId },
+            );
+            if (finalizeError || finalized !== true) {
+              console.error("Falha ao emitir ingressos do pedido pago", order.id, finalizeError);
+              return reply({ error: "Pagamento aprovado; falha ao emitir os ingressos." }, 500);
+            }
+          } else {
+            await admin.from("payment_transactions").upsert({
+              order_id: order.id,
+              provider: "mercado_pago",
+              provider_payment_id: paymentId,
+              payment_method: payment.payment_method_id ?? "pix",
+              status,
+              amount_cents: amountCents,
+              currency,
+              provider_payload: payment,
+              updated_at: new Date().toISOString(),
+            }, { onConflict: "provider,provider_payment_id" });
+
+            if (["rejected", "cancelled", "refunded", "chargeback"].includes(status)) {
+              await admin.rpc("bilevo_mark_order_failed", {
+                p_order_id: order.id,
+                p_status: status,
+                p_payment_id: paymentId,
+              });
+            } else {
+              await admin.from("orders").update({ payment_status: "pending" }).eq("id", order.id);
+            }
+          }
+        } else {
+          console.error("Referência do pagamento não corresponde ao pedido", order.id, paymentId);
+        }
+      } else {
+        const detail = await mpResponse.text();
+        console.error("Falha ao consultar pagamento no Mercado Pago", mpResponse.status, detail);
+      }
+    }
+
+    const { data: refreshed, error: refreshError } = await admin
+      .from("orders")
+      .select("id,status,payment_status,total_cents,paid_at")
+      .eq("id", order.id)
+      .single();
+
+    if (refreshError || !refreshed) return reply({ error: "Não foi possível atualizar o pedido." }, 500);
+    return reply({
+      order_id: refreshed.id,
+      status: refreshed.status,
+      payment_status: refreshed.payment_status,
+      total_cents: refreshed.total_cents,
+      paid_at: refreshed.paid_at,
+    });
+  } catch (error) {
+    console.error("Erro ao consultar status do pedido", error);
+    return reply({ error: "Erro ao consultar pedido." }, 500);
+  }
 });
