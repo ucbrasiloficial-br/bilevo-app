@@ -38,10 +38,29 @@ Deno.serve(async (req) => {
       .from("orders")
       .select("id,status,payment_status,total_cents,currency,paid_at,provider_payment_id,customer_id")
       .eq("id", orderId)
-      .eq("customer_id", userData.user.id)
       .maybeSingle();
 
-    if (orderError || !order) return reply({ error: "Pedido não encontrado." }, 404);
+    if (orderError) {
+      console.error("Falha ao consultar pedido para recuperação", orderId, orderError);
+      return reply({ error: "Falha ao consultar o pedido.", diagnostic: "order_query_error" }, 500);
+    }
+    if (!order) {
+      console.error("Pedido não existe na consulta administrativa", orderId);
+      return reply({ error: "Pedido não encontrado no banco.", diagnostic: "order_missing" }, 404);
+    }
+    if (String(order.customer_id) !== String(userData.user.id)) {
+      console.error("Usuário autenticado não corresponde ao dono do pedido", {
+        orderId,
+        authenticatedUserId: userData.user.id,
+        orderCustomerId: order.customer_id,
+        authenticatedEmail: userData.user.email,
+      });
+      return reply({
+        error: "Este pedido pertence a outra conta.",
+        diagnostic: "customer_mismatch",
+        authenticated_email: userData.user.email ?? null,
+      }, 403);
+    }
 
     // A tela consulta este endpoint periodicamente. Não dependa exclusivamente do webhook:
     // consulte o pagamento diretamente no Mercado Pago e reconcilie o pedido com segurança.
