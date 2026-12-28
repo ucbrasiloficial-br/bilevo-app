@@ -183,8 +183,22 @@ Deno.serve(async (req) => {
               { p_order_id: order.id, p_provider_payment_id: paymentId },
             );
             if (finalizeError || finalized !== true) {
-              console.error("Falha ao emitir ingressos do pedido pago", order.id, finalizeError);
-              return reply({ error: "Pagamento aprovado; falha ao emitir os ingressos." }, 500);
+              console.error("Falha ao emitir ingressos do pedido pago", order.id, {
+                code: finalizeError?.code ?? null,
+                message: finalizeError?.message ?? null,
+                details: finalizeError?.details ?? null,
+                hint: finalizeError?.hint ?? null,
+                finalized,
+              });
+              return reply({
+                error: "Pagamento aprovado; falha ao emitir os ingressos.",
+                diagnostic: "ticket_finalize_error",
+                database_code: finalizeError?.code ?? null,
+                database_message: finalizeError?.message ?? null,
+                database_details: finalizeError?.details ?? null,
+                database_hint: finalizeError?.hint ?? null,
+                finalized: finalized ?? null,
+              }, 500);
             }
           } else {
             await admin.from("payment_transactions").upsert({
