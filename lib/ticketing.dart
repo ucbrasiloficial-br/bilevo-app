@@ -106,8 +106,21 @@ class MyTicketsPage extends StatefulWidget{
  @override State<MyTicketsPage> createState()=>_MyTicketsPageState();
 }
 class _MyTicketsPageState extends State<MyTicketsPage>{
- bool loading=true;List<Map<String,dynamic>> tickets=[];
+ bool loading=true,recovering=false;List<Map<String,dynamic>> tickets=[];
  @override void initState(){super.initState();_load();}
+ Future<void> _recoverPix()async{
+  setState(()=>recovering=true);
+  try{
+   final r=await Supabase.instance.client.functions.invoke('get-order-status',body:{'order_id':'8b09dbc3-7909-469c-98f7-fc17376e7a3d'});
+   if(r.status<200||r.status>=300)throw Exception(r.data);
+   final d=Map<String,dynamic>.from(r.data as Map);
+   final status=(d['payment_status']??d['status']??'').toString();
+   if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(status=='approved'?'Pagamento confirmado. Atualizando seus ingressos...':'Consulta concluída: $status')));
+   await _load();
+  }catch(e){
+   if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Não foi possível recuperar agora: $e')));
+  }finally{if(mounted)setState(()=>recovering=false);}
+ }
  Future<void> _load()async{
   try{final u=Supabase.instance.client.auth.currentUser;if(u!=null){final r=await Supabase.instance.client.from('tickets').select('id,status,qr_code_payload,events(title,venue_name,city),ticket_types(name)').eq('owner_id',u.id).order('issued_at',ascending:false);tickets=List<Map<String,dynamic>>.from(r);}}
   catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Erro ao carregar ingressos: $e')));}
@@ -117,6 +130,11 @@ class _MyTicketsPageState extends State<MyTicketsPage>{
   if(Supabase.instance.client.auth.currentUser==null)return const Center(child:Text('Entre na sua conta para consultar seus ingressos.',style:TextStyle(color:_muted)));
   return SafeArea(child:RefreshIndicator(onRefresh:_load,child:loading?const Center(child:CircularProgressIndicator()):tickets.isEmpty?const Center(child:Text('Seus ingressos confirmados aparecerão aqui.',style:TextStyle(color:_muted))):ListView(padding:const EdgeInsets.all(18),children:[
    const Text('Meus ingressos',style:TextStyle(fontSize:28,fontWeight:FontWeight.w800)),
+   const SizedBox(height:10),
+   SizedBox(width:double.infinity,child:OutlinedButton.icon(
+    onPressed:recovering?null:_recoverPix,
+    icon:recovering?const SizedBox(width:16,height:16,child:CircularProgressIndicator(strokeWidth:2)):const Icon(Icons.sync),
+    label:Text(recovering?'Consultando pagamento...':'Recuperar meu Pix de R\$ 0,50'))),
    ...tickets.map((t){
     final e=t['events'] is Map?Map<String,dynamic>.from(t['events']):<String,dynamic>{},lot=t['ticket_types'] is Map?Map<String,dynamic>.from(t['ticket_types']):<String,dynamic>{},qr=(t['qr_code_payload']??'').toString();
     return Container(margin:const EdgeInsets.only(top:14),padding:const EdgeInsets.all(15),decoration:BoxDecoration(color:_panel,borderRadius:BorderRadius.circular(16)),child:Column(children:[
