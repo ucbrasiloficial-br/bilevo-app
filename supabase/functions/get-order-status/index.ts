@@ -59,9 +59,34 @@ Deno.serve(async (req) => {
       return reply({ error: "Não foi possível localizar a transação do pedido." }, 500);
     }
 
-    const paymentId = order.provider_payment_id
+    let paymentId = order.provider_payment_id
       ? String(order.provider_payment_id)
       : String(latestTransaction?.provider_payment_id ?? "");
+
+    // Se o ID não foi persistido no banco, recupera o pagamento pela referência
+    // externa única do pedido. Isso também permite reconciliar pagamentos já feitos.
+    if (order.status !== "paid" && !paymentId && accessToken) {
+      const searchUrl = new URL("https://api.mercadopago.com/v1/payments/search");
+      searchUrl.searchParams.set("sort", "date_created");
+      searchUrl.searchParams.set("criteria", "desc");
+      searchUrl.searchParams.set("external_reference", order.id);
+      searchUrl.searchParams.set("limit", "50");
+      const searchResponse = await fetch(searchUrl, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (!searchResponse.ok) {
+        const detail = await searchResponse.text();
+        console.error("Falha ao buscar pagamento pela referência externa", order.id, searchResponse.status, detail);
+        return reply({ error: "Não foi possível localizar o pagamento no Mercado Pago.", provider_http_status: searchResponse.status }, 502);
+      }
+      const searchData = await searchResponse.json();
+      const matches = Array.isArray(searchData.results) ? searchData.results : [];
+      const exactMatch = matches.find((item: any) =>
+        String(item.external_reference ?? "") === order.id &&
+        String(item.id ?? "").length > 0
+      );
+      if (exactMatch) paymentId = String(exactMatch.id);
+    }
 
     if (order.status !== "paid" && paymentId && accessToken) {
       const mpResponse = await fetch(
