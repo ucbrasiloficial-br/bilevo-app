@@ -57,7 +57,7 @@ begin
     raise exception 'Este pagamento já está vinculado a outro pedido.';
   end if;
 
-  insert into public.payment_transactions(
+  insert into public.payment_transactions as current_tx(
     order_id, provider, provider_payment_id, payment_method, status,
     amount_cents, currency, pix_qr_code, pix_copy_paste,
     provider_payload, updated_at
@@ -70,8 +70,8 @@ begin
     payment_method = excluded.payment_method,
     amount_cents = excluded.amount_cents,
     currency = excluded.currency,
-    pix_qr_code = coalesce(excluded.pix_qr_code, public.payment_transactions.pix_qr_code),
-    pix_copy_paste = coalesce(excluded.pix_copy_paste, public.payment_transactions.pix_copy_paste),
+    pix_qr_code = coalesce(excluded.pix_qr_code, current_tx.pix_qr_code),
+    pix_copy_paste = coalesce(excluded.pix_copy_paste, current_tx.pix_copy_paste),
     provider_payload = excluded.provider_payload,
     updated_at = now();
 
