@@ -42,7 +42,26 @@ Deno.serve(async (req) => {
     // A tela consulta este endpoint periodicamente. Não dependa exclusivamente do webhook:
     // consulte o pagamento diretamente no Mercado Pago e reconcilie o pedido com segurança.
     const accessToken = Deno.env.get("MERCADOPAGO_ACCESS_TOKEN");
-    const paymentId = order.provider_payment_id ? String(order.provider_payment_id) : "";
+    // Recupera o ID também da tabela de transações. A criação do QR precisa persistir
+    // em dois registros; se a atualização de orders falhar, não podemos perder a conciliação.
+    const { data: latestTransaction, error: transactionLookupError } = await admin
+      .from("payment_transactions")
+      .select("provider_payment_id,status")
+      .eq("order_id", order.id)
+      .eq("provider", "mercado_pago")
+      .not("provider_payment_id", "is", null)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (transactionLookupError) {
+      console.error("Falha ao localizar transação do pedido", order.id, transactionLookupError);
+      return reply({ error: "Não foi possível localizar a transação do pedido." }, 500);
+    }
+
+    const paymentId = order.provider_payment_id
+      ? String(order.provider_payment_id)
+      : String(latestTransaction?.provider_payment_id ?? "");
 
     if (order.status !== "paid" && paymentId && accessToken) {
       const mpResponse = await fetch(
@@ -128,6 +147,10 @@ Deno.serve(async (req) => {
       } else {
         const detail = await mpResponse.text();
         console.error("Falha ao consultar pagamento no Mercado Pago", mpResponse.status, detail);
+        return reply({
+          error: "O Mercado Pago não permitiu consultar esta transação.",
+          provider_http_status: mpResponse.status,
+        }, 502);
       }
     }
 
