@@ -1,5 +1,5 @@
 -- BILEVO core schema. Apply with Supabase CLI or SQL Editor.
-create extension if not exists pgcrypto;
+create extension if not exists pgcrypto with schema extensions;
 
 create type public.app_role as enum ('customer','organizer','admin');
 create type public.event_status as enum ('draft','pending_review','published','rejected','cancelled','completed');
