@@ -645,6 +645,14 @@ class _ProfilePageState extends State<ProfilePage> {
       else ...[
         ListTile(
           contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+          leading: const Icon(Icons.sync_rounded, color: Color(0xFF80B7FF)),
+          title: const Text('Recuperar Pix de R\$ 0,50', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+          subtitle: const Text('Consultar o pagamento já realizado', style: TextStyle(color: muted, fontSize: 11)),
+          trailing: const Icon(Icons.chevron_right_rounded, color: muted),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MyTicketsPage())),
+        ),
+        ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 4),
           leading: const Icon(Icons.admin_panel_settings_outlined, color: Color(0xFF80B7FF)),
           title: const Text('Painel administrativo', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
           subtitle: Text(role == 'admin' ? 'Acesso de administrador ativo' : 'Verificar permissões administrativas',
