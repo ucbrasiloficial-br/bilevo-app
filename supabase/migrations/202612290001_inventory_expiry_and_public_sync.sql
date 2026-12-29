@@ -97,7 +97,7 @@ returns boolean
 language plpgsql
 security definer
 set search_path = public
-as $
+as $$
 declare
   v_updated integer;
   v_cooldown integer := greatest(15, least(coalesce(p_cooldown_seconds, 60), 600));
@@ -109,7 +109,7 @@ begin
   get diagnostics v_updated = row_count;
   return v_updated = 1;
 end;
-$;
+$$;
 revoke all on function public.bilevo_claim_inventory_reconcile(integer) from public, anon, authenticated;
 grant execute on function public.bilevo_claim_inventory_reconcile(integer) to service_role;
 
