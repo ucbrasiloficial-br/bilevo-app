@@ -599,7 +599,7 @@ class _ProfilePageState extends State<ProfilePage> {
     super.initState();
     _refreshAccount();
     authSubscription = Supabase.instance.client.auth.onAuthStateChange.listen((state) {
-      if (![AuthChangeEvent.signedIn, AuthChangeEvent.signedOut, AuthChangeEvent.userUpdated, AuthChangeEvent.userDeleted].contains(state.event)) return;
+      if (![AuthChangeEvent.signedIn, AuthChangeEvent.signedOut, AuthChangeEvent.userUpdated].contains(state.event)) return;
       if (mounted) setState(() { user = null; role = 'customer'; loading = true; });
       _refreshAccount();
     });
