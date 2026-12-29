@@ -26,7 +26,7 @@ Deno.serve(async (req) => {
     const body = await req.json();
     const orderId = body?.order_id;
     const suppliedPaymentId = body?.payment_id;
-    if (typeof orderId !== "string" || !/^[0-9a-f-]{36}$/i.test(orderId)) {
+    if (orderId != null && (typeof orderId !== "string" || !/^[0-9a-f-]{36}$/i.test(orderId))) {
       return reply({ error: "Pedido inválido." }, 400);
     }
     if (suppliedPaymentId != null && !/^[0-9]{5,25}$/.test(String(suppliedPaymentId))) {
@@ -34,6 +34,18 @@ Deno.serve(async (req) => {
     }
 
     const admin = createClient(url, service);
+    // A tela de lotes chama este modo sem order_id para atualizar o estoque:
+    // reservas antigas são liberadas no servidor, nunca pelo aplicativo.
+    if (orderId == null) {
+      const { data: expired, error: expiryError } = await admin.rpc("bilevo_expire_pending_orders", {
+        p_order_id: null,
+      });
+      if (expiryError) {
+        console.error("Falha ao liberar reservas expiradas", expiryError);
+        return reply({ error: "Não foi possível atualizar o estoque." }, 500);
+      }
+      return reply({ status: "inventory_refreshed", expired_orders: Number(expired ?? 0) });
+    }
     const { data: order, error: orderError } = await admin
       .from("orders")
       .select("id,status,payment_status,total_cents,currency,paid_at,provider_payment_id,customer_id")
