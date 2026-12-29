@@ -131,19 +131,13 @@ Deno.serve(async (req) => {
     if (!id) return reply({ received: true, ignored: "payment_id_required" });
     if (type && type !== "payment") return reply({ received: true });
 
-    if (isQrCodeIpn) {
-      console.info("Webhook MP: callback QR Code recebido; validando pagamento diretamente na API e conferindo transação previamente registrada.");
-    } else {
-      const signatureCheck = await validSignature(req, id, "query.data.id_or_body.data.id");
-      if (!signatureCheck.valid) {
-        const status = signatureCheck.reason === "secret_missing" ? 503 : 401;
-        return reply({ error: "Não foi possível validar a assinatura do webhook.", diagnostic: signatureCheck.reason }, status);
-      }
-    }
-
     const token = Deno.env.get("MERCADOPAGO_ACCESS_TOKEN");
     if (!token) return reply({ error: "Gateway não configurado." }, 503);
 
+    // Consultamos o pagamento antes da validação HMAC porque o Mercado Pago
+    // documenta que notificações de QR Code não suportam validação por secret.
+    // A exceção só será aplicada se a API confirmar payment_method_id=pix;
+    // nesse caso, exigimos também o ID previamente registrado pelo BILEVO.
     const paymentRes = await fetch(
       `https://api.mercadopago.com/v1/payments/${encodeURIComponent(id)}`,
       { headers: { Authorization: `Bearer ${token}` } },
@@ -152,6 +146,19 @@ Deno.serve(async (req) => {
     if (!paymentRes.ok) {
       console.error("Webhook: falha ao consultar Mercado Pago", paymentRes.status, payment);
       return reply({ error: "Falha ao consultar pagamento." }, 502);
+    }
+
+    const isQrCodePayment = String(payment.payment_method_id ?? "").toLowerCase() === "pix";
+    const isQrCodeCallback = isQrCodeIpn || isQrCodePayment;
+
+    if (isQrCodeCallback) {
+      console.info("Webhook MP: callback Pix/QR Code; HMAC dispensado conforme documentação do Mercado Pago. Pagamento será validado pela API e pelo ID previamente registrado.");
+    } else {
+      const signatureCheck = await validSignature(req, id, "query.data.id_or_body.data.id");
+      if (!signatureCheck.valid) {
+        const status = signatureCheck.reason === "secret_missing" ? 503 : 401;
+        return reply({ error: "Não foi possível validar a assinatura do webhook.", diagnostic: signatureCheck.reason }, status);
+      }
     }
 
     const orderId = String(payment.external_reference ?? payment.metadata?.bilevo_order_id ?? "");
@@ -173,9 +180,9 @@ Deno.serve(async (req) => {
     }
     if (!order) return reply({ error: "Pedido não encontrado." }, 404);
 
-    // IPN/QR Code não tem HMAC. Só é aceito se o payment ID já tiver sido
-    // gravado pelo BILEVO na criação do Pix para exatamente este pedido.
-    if (isQrCodeIpn) {
+    // IPN/QR Code não pode depender de HMAC. Só é aceito se o payment ID já
+    // tiver sido gravado pelo BILEVO na criação do Pix para exatamente este pedido.
+    if (isQrCodeCallback) {
       const { data: registeredPayment, error: registeredPaymentError } = await admin
         .from("payment_transactions")
         .select("provider_payment_id")
