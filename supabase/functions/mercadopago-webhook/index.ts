@@ -149,10 +149,10 @@ Deno.serve(async (req) => {
     }
 
     const isQrCodePayment = String(payment.payment_method_id ?? "").toLowerCase() === "pix";
-    const isQrCodeCallback = isQrCodeIpn || isQrCodePayment;
+    const isQrCodeCallback = isQrCodePayment;
 
     if (isQrCodeCallback) {
-      console.info("Webhook MP: callback Pix/QR Code; HMAC dispensado conforme documentação do Mercado Pago. Pagamento será validado pela API e pelo ID previamente registrado.");
+      console.info("Webhook MP: callback Pix/QR Code; HMAC dispensado conforme documentação do Mercado Pago. Pagamento será validado pela API e vinculado atomicamente ao pedido.");
     } else {
       const signatureCheck = await validSignature(req, id, "query.data.id_or_body.data.id");
       if (!signatureCheck.valid) {
@@ -180,27 +180,6 @@ Deno.serve(async (req) => {
     }
     if (!order) return reply({ error: "Pedido não encontrado." }, 404);
 
-    // IPN/QR Code não pode depender de HMAC. Só é aceito se o payment ID já
-    // tiver sido gravado pelo BILEVO na criação do Pix para exatamente este pedido.
-    if (isQrCodeCallback) {
-      const { data: registeredPayment, error: registeredPaymentError } = await admin
-        .from("payment_transactions")
-        .select("provider_payment_id")
-        .eq("order_id", orderId)
-        .eq("provider", "mercado_pago")
-        .eq("provider_payment_id", id)
-        .maybeSingle();
-
-      if (registeredPaymentError) {
-        console.error("Webhook QR Code: falha ao conferir transação previamente registrada", orderId, registeredPaymentError);
-        return reply({ error: "Falha ao conferir transação." }, 500);
-      }
-      if (!registeredPayment) {
-        console.warn("Webhook QR Code ignorado: ID não foi registrado pelo BILEVO para este pedido.", { orderId, paymentId: id });
-        return reply({ received: true, ignored: "unregistered_payment_id" });
-      }
-    }
-
     const rawStatus = String(payment.status ?? "pending");
     const status =
       rawStatus === "approved" ? "approved" :
@@ -211,10 +190,37 @@ Deno.serve(async (req) => {
     const amountCents = Math.round(Number(payment.transaction_amount ?? 0) * 100);
     const currency = String(payment.currency_id ?? "BRL");
 
-    if (status === "approved" &&
-        (currency !== String(order.currency ?? "BRL") || amountCents !== Number(order.total_cents))) {
-      console.error("Webhook: valor/moeda divergente", orderId, id);
+    // A referência externa identifica o pedido, mas valor e moeda precisam
+    // conferir em qualquer status antes de vincular o payment ID ao pedido.
+    if (currency !== String(order.currency ?? "BRL") || amountCents !== Number(order.total_cents)) {
+      console.error("Webhook: valor/moeda divergente", orderId, id, {
+        amountCents, expectedCents: order.total_cents, currency, expectedCurrency: order.currency,
+      });
       return reply({ error: "Valor ou moeda do pagamento não confere com o pedido." }, 422);
+    }
+
+    // Corrige a corrida entre a criação do Pix e o webhook: se o callback chegar
+    // antes da gravação feita por create-pix-payment, registra-o agora por RPC.
+    // A função SQL bloqueia o pedido, valida valor/moeda e impede que um payment ID
+    // já associado a outro pedido seja reutilizado.
+    const { data: recorded, error: recordError } = await admin.rpc("bilevo_record_payment", {
+      p_order_id: orderId,
+      p_provider_payment_id: id,
+      p_payment_method: payment.payment_method_id ?? (isQrCodeCallback ? "pix" : null),
+      p_amount_cents: amountCents,
+      p_currency: currency,
+      p_pix_qr_code: null,
+      p_pix_copy_paste: null,
+      p_provider_payload: payment,
+    });
+    if (recordError || recorded !== true) {
+      console.error("Webhook: não foi possível vincular pagamento ao pedido", orderId, id, {
+        code: recordError?.code ?? null,
+        message: recordError?.message ?? null,
+        details: recordError?.details ?? null,
+        hint: recordError?.hint ?? null,
+      });
+      return reply({ error: "Não foi possível registrar o pagamento no pedido; o Mercado Pago poderá reenviar a notificação." }, 500);
     }
 
     const { error: transactionError } = await admin
