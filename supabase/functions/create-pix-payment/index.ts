@@ -93,6 +93,10 @@ Deno.serve(async (req) => {
         payer: { email },
         external_reference: orderId,
         metadata: { bilevo_order_id: orderId },
+        // QR Code/Pix notifications must be configured on the payment itself.
+        // Mercado Pago sends this callback in legacy IPN format; the webhook
+        // validates it by fetching the payment and matching the pre-recorded ID.
+        notification_url: `${url}/functions/v1/mercadopago-webhook`,
         date_of_expiration: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
       }),
     });
