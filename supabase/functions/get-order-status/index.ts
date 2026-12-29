@@ -34,17 +34,119 @@ Deno.serve(async (req) => {
     }
 
     const admin = createClient(url, service);
-    // A tela de lotes chama este modo sem order_id para atualizar o estoque:
-    // reservas antigas são liberadas no servidor, nunca pelo aplicativo.
+    // A tela de lotes chama este modo para conciliar reservas antigas de forma
+    // segura: cada pedido é consultado no Mercado Pago antes de liberar estoque.
     if (orderId == null) {
-      const { data: expired, error: expiryError } = await admin.rpc("bilevo_expire_pending_orders", {
-        p_order_id: null,
+      const accessToken = Deno.env.get("MERCADOPAGO_ACCESS_TOKEN");
+      if (!accessToken) return reply({ error: "Mercado Pago não configurado." }, 503);
+      const { data: claimed, error: claimError } = await admin.rpc("bilevo_claim_inventory_reconcile", {
+        p_cooldown_seconds: 60,
       });
-      if (expiryError) {
-        console.error("Falha ao liberar reservas expiradas", expiryError);
-        return reply({ error: "Não foi possível atualizar o estoque." }, 500);
+      if (claimError) {
+        console.error("Falha ao reservar reconciliação de estoque", claimError);
+        return reply({ error: "Não foi possível atualizar a disponibilidade." }, 503);
       }
-      return reply({ status: "inventory_refreshed", expired_orders: Number(expired ?? 0) });
+      if (claimed !== true) return reply({ status: "inventory_recently_checked", released: 0 });
+
+      const cutoff = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+      const { data: staleOrders, error: staleError } = await admin.from("orders")
+        .select("id,total_cents,currency,expires_at,provider_payment_id")
+        .eq("status", "pending").lte("expires_at", cutoff)
+        .order("expires_at", { ascending: true }).limit(50);
+      if (staleError) {
+        console.error("Falha ao listar reservas antigas", staleError);
+        return reply({ error: "Não foi possível consultar reservas antigas." }, 500);
+      }
+
+      let released = 0, finalized = 0, checked = 0, skipped = 0;
+      for (const staleOrder of staleOrders ?? []) {
+        checked++;
+        try {
+          let paymentId = String(staleOrder.provider_payment_id ?? "");
+          if (!paymentId) {
+            const { data: tx } = await admin.from("payment_transactions")
+              .select("provider_payment_id").eq("order_id", staleOrder.id)
+              .eq("provider", "mercado_pago").not("provider_payment_id", "is", null)
+              .order("created_at", { ascending: false }).limit(1).maybeSingle();
+            paymentId = String(tx?.provider_payment_id ?? "");
+          }
+
+          let payment: any = null;
+          if (!paymentId) {
+            const searchUrl = new URL("https://api.mercadopago.com/v1/payments/search");
+            searchUrl.searchParams.set("external_reference", String(staleOrder.id));
+            searchUrl.searchParams.set("sort", "date_created");
+            searchUrl.searchParams.set("criteria", "desc");
+            searchUrl.searchParams.set("limit", "20");
+            const searchResponse = await fetch(searchUrl, { headers: { Authorization: `Bearer ${accessToken}` } });
+            if (!searchResponse.ok) { skipped++; continue; }
+            const searchData = await searchResponse.json();
+            const match = (Array.isArray(searchData.results) ? searchData.results : []).find((item: any) =>
+              String(item.external_reference ?? "") === String(staleOrder.id) && item.id != null);
+            if (match) paymentId = String(match.id);
+            else {
+              const { data: expired, error: expiryError } = await admin.rpc("bilevo_expire_pending_orders", {
+                p_order_id: staleOrder.id,
+              });
+              if (expiryError) skipped++; else if (Number(expired ?? 0) > 0) released++;
+              continue;
+            }
+          }
+
+          const paymentResponse = await fetch(
+            `https://api.mercadopago.com/v1/payments/${encodeURIComponent(paymentId)}`,
+            { headers: { Authorization: `Bearer ${accessToken}` } },
+          );
+          if (!paymentResponse.ok) { skipped++; continue; }
+          payment = await paymentResponse.json();
+          if (String(payment.id) !== paymentId || String(payment.external_reference ?? payment.metadata?.bilevo_order_id ?? "") !== String(staleOrder.id)) {
+            skipped++; continue;
+          }
+          const amountCents = Math.round(Number(payment.transaction_amount ?? 0) * 100);
+          const currency = String(payment.currency_id ?? "BRL");
+          if (amountCents !== Number(staleOrder.total_cents) || currency !== String(staleOrder.currency ?? "BRL")) {
+            console.error("Reconciliação de estoque: valor/moeda divergente", staleOrder.id, paymentId);
+            skipped++; continue;
+          }
+
+          const providerStatus = String(payment.status ?? "pending");
+          if (providerStatus === "approved") {
+            const { data: recorded, error: recordError } = await admin.rpc("bilevo_record_payment", {
+              p_order_id: staleOrder.id, p_provider_payment_id: paymentId,
+              p_payment_method: payment.payment_method_id ?? "pix",
+              p_amount_cents: amountCents, p_currency: currency,
+              p_pix_qr_code: null, p_pix_copy_paste: null, p_provider_payload: payment,
+            });
+            if (recordError || recorded !== true) { skipped++; continue; }
+            const { data: done, error: finalizeError } = await admin.rpc("bilevo_finalize_paid_order", {
+              p_order_id: staleOrder.id, p_provider_payment_id: paymentId,
+            });
+            if (finalizeError || done !== true) { skipped++; continue; }
+            finalized++;
+            continue;
+          }
+
+          const terminal = providerStatus === "rejected" ? "rejected" :
+            providerStatus === "cancelled" ? "cancelled" :
+            providerStatus === "refunded" ? "refunded" :
+            providerStatus === "charged_back" ? "chargeback" : null;
+          const expiration = payment.date_of_expiration ? Date.parse(payment.date_of_expiration) : NaN;
+          const pixExpired = providerStatus === "pending" && Number.isFinite(expiration) &&
+            expiration <= Date.now() - 5 * 60 * 1000;
+          if (terminal || pixExpired) {
+            const { data: failed, error: failedError } = await admin.rpc("bilevo_mark_order_failed", {
+              p_order_id: staleOrder.id,
+              p_status: terminal ?? "cancelled",
+              p_payment_id: paymentId,
+            });
+            if (failedError) skipped++; else if (failed === true) released++;
+          } else skipped++;
+        } catch (error) {
+          console.error("Falha ao reconciliar reserva antiga", staleOrder.id, error);
+          skipped++;
+        }
+      }
+      return reply({ status: "inventory_reconciled", checked, released, finalized, skipped });
     }
     const { data: order, error: orderError } = await admin
       .from("orders")
