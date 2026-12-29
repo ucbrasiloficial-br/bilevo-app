@@ -107,18 +107,33 @@ class MyTicketsPage extends StatefulWidget{
 }
 class _MyTicketsPageState extends State<MyTicketsPage>{
  bool loading=true,recovering=false;List<Map<String,dynamic>> tickets=[];
- @override void initState(){super.initState();_recoverOrders();}
+ StreamSubscription<AuthState>? authSubscription;
+ int sessionGeneration=0;
+ @override void initState(){
+  super.initState();
+  authSubscription=Supabase.instance.client.auth.onAuthStateChange.listen((state){
+   if(![AuthChangeEvent.signedIn,AuthChangeEvent.signedOut,AuthChangeEvent.userUpdated,AuthChangeEvent.userDeleted].contains(state.event))return;
+   sessionGeneration++;
+   if(mounted)setState(()=>{tickets=[],loading=true,recovering=false});
+   _recoverOrders();
+  });
+  _recoverOrders();
+ }
+ @override void dispose(){authSubscription?.cancel();super.dispose();}
  Future<void> _recoverOrders()async{
   if(recovering)return;
+  final generation=sessionGeneration;
   if(mounted)setState(()=>recovering=true);
   var checked=0,failures=0;
   try{
    final c=Supabase.instance.client,user=c.auth.currentUser;
-   if(user==null)return;
-   // Recupera todos os pedidos recentes desta conta, nunca um ID fixo de compra antiga.
+   if(user==null){await _load();return;}
+   // Recupera somente pedidos da sessão atualmente autenticada.
    final rows=await c.from('orders').select('id,status,total_cents')
     .eq('customer_id',user.id).order('created_at',ascending:false).limit(30);
+   if(!mounted||generation!=sessionGeneration||c.auth.currentUser?.id!=user.id)return;
    for(final row in rows){
+    if(!mounted||generation!=sessionGeneration||c.auth.currentUser?.id!=user.id)return;
     final status=(row['status']??'').toString();
     final total=int.tryParse((row['total_cents']??0).toString())??0;
     if(total<=0||!['pending','paid'].contains(status))continue;
@@ -128,18 +143,26 @@ class _MyTicketsPageState extends State<MyTicketsPage>{
      if(result.status<200||result.status>=300)failures++;
     }catch(_){failures++;}
    }
+   if(generation!=sessionGeneration||c.auth.currentUser?.id!=user.id)return;
    await _load();
-   if(mounted&&checked>0)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(
+   if(mounted&&generation==sessionGeneration&&checked>0)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(
     failures==0?'Pedidos consultados. Seus ingressos foram atualizados.':'Consulta concluída com $failures falha(s); tente atualizar novamente.')));
   }catch(e){
-   if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Não foi possível recuperar os pedidos: $e')));
-   await _load();
-  }finally{if(mounted)setState(()=>recovering=false);}
+   if(mounted&&generation==sessionGeneration)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Não foi possível recuperar os pedidos: $e')));
+   if(generation==sessionGeneration)await _load();
+  }finally{if(mounted&&generation==sessionGeneration)setState(()=>recovering=false);}
  }
  Future<void> _load()async{
-  try{final u=Supabase.instance.client.auth.currentUser;if(u!=null){final r=await Supabase.instance.client.from('tickets').select('id,status,qr_code_payload,events(title,venue_name,city),ticket_types(name)').eq('owner_id',u.id).order('issued_at',ascending:false);tickets=List<Map<String,dynamic>>.from(r);}}
-  catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Erro ao carregar ingressos: $e')));}
-  finally{if(mounted)setState(()=>loading=false);}
+  final c=Supabase.instance.client,u=c.auth.currentUser;
+  if(u==null){if(mounted)setState(()=>{tickets=[],loading=false});return;}
+  try{
+   final r=await c.from('tickets').select('id,status,qr_code_payload,events(title,venue_name,city),ticket_types(name)')
+    .eq('owner_id',u.id).order('issued_at',ascending:false);
+   if(!mounted||c.auth.currentUser?.id!=u.id)return;
+   tickets=List<Map<String,dynamic>>.from(r);
+  }catch(e){
+   if(mounted&&c.auth.currentUser?.id==u.id)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Erro ao carregar ingressos: $e')));
+  }finally{if(mounted&&c.auth.currentUser?.id==u.id)setState(()=>loading=false);}
  }
  @override Widget build(BuildContext context){
   if(Supabase.instance.client.auth.currentUser==null)return const Center(child:Text('Entre na sua conta para consultar seus ingressos.',style:TextStyle(color:_muted)));
