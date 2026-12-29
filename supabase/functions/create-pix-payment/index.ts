@@ -92,7 +92,6 @@ Deno.serve(async (req) => {
         payment_method_id: "pix",
         payer: { email },
         external_reference: orderId,
-        notification_url: `${url}/functions/v1/mercadopago-webhook`,
         metadata: { bilevo_order_id: orderId },
         date_of_expiration: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
       }),
