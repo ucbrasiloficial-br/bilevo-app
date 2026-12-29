@@ -97,6 +97,7 @@ class _MainShellState extends State<MainShell> {
   List<EventItem> events = sampleEvents;
   bool loadingEvents = false;
   bool refreshInProgress = false;
+  bool publicAgendaSyncAttempted = false;
   Timer? refreshTimer;
 
   @override
@@ -113,6 +114,16 @@ class _MainShellState extends State<MainShell> {
     refreshInProgress = true;
     if (mounted) setState(() => loadingEvents = true);
     try {
+      // A agenda pública é sincronizada automaticamente no primeiro acesso.
+      // O backend aplica um cooldown global para não consultar a fonte a cada usuário.
+      if (selectedCity == 'Manaus' && !publicAgendaSyncAttempted) {
+        publicAgendaSyncAttempted = true;
+        try {
+          await Supabase.instance.client.functions.invoke('sync-mapa-cultura', body: const {});
+        } catch (_) {
+          // A agenda já armazenada continua disponível mesmo se a fonte externa falhar.
+        }
+      }
       final rows = await Supabase.instance.client
           .from('public_event_discoveries')
           .select('title, description, category, venue_name, city, state_code, starts_at, ends_at, date_label, entry_type, ticket_status, ticket_note, source_name, source_url')
@@ -581,9 +592,21 @@ class _ProfilePageState extends State<ProfilePage> {
   User? user;
   String role = 'customer';
   bool loading = true;
+  StreamSubscription<AuthState>? authSubscription;
 
   @override
-  void initState() { super.initState(); _refreshAccount(); }
+  void initState() {
+    super.initState();
+    _refreshAccount();
+    authSubscription = Supabase.instance.client.auth.onAuthStateChange.listen((state) {
+      if (![AuthChangeEvent.signedIn, AuthChangeEvent.signedOut, AuthChangeEvent.userUpdated, AuthChangeEvent.userDeleted].contains(state.event)) return;
+      if (mounted) setState(() { user = null; role = 'customer'; loading = true; });
+      _refreshAccount();
+    });
+  }
+
+  @override
+  void dispose() { authSubscription?.cancel(); super.dispose(); }
 
   Future<void> _refreshAccount() async {
     if (!supabaseConfigured) { if (mounted) setState(() => loading = false); return; }
@@ -596,7 +619,8 @@ class _ProfilePageState extends State<ProfilePage> {
         currentRole = (profile?['role'] ?? 'customer').toString();
       } catch (_) { currentRole = 'customer'; }
     }
-    if (mounted) setState(() { user = current; role = currentRole; loading = false; });
+    if (!mounted || Supabase.instance.client.auth.currentUser?.id != current?.id) return;
+    setState(() { user = current; role = currentRole; loading = false; });
   }
 
   Future<void> _openAuthentication() async {
@@ -643,14 +667,6 @@ class _ProfilePageState extends State<ProfilePage> {
           icon: const Icon(Icons.login_rounded), label: const Text('Entrar ou criar conta'),
           style: FilledButton.styleFrom(backgroundColor: electric, minimumSize: const Size.fromHeight(50)))
       else ...[
-        ListTile(
-          contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-          leading: const Icon(Icons.sync_rounded, color: Color(0xFF80B7FF)),
-          title: const Text('Recuperar Pix de R\$ 0,50', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-          subtitle: const Text('Consultar o pagamento já realizado', style: TextStyle(color: muted, fontSize: 11)),
-          trailing: const Icon(Icons.chevron_right_rounded, color: muted),
-          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MyTicketsPage())),
-        ),
         ListTile(
           contentPadding: const EdgeInsets.symmetric(horizontal: 4),
           leading: const Icon(Icons.admin_panel_settings_outlined, color: Color(0xFF80B7FF)),
