@@ -48,10 +48,14 @@ grant update (
 grant delete on public.ticket_types to authenticated;
 
 -- Ensure public role cannot invoke the event sales mutation RPC.
-revoke all on function public.bilevo_set_event_sales_enabled(uuid, boolean)
-from public, anon;
-grant execute on function public.bilevo_set_event_sales_enabled(uuid, boolean)
-to authenticated;
+do $
+begin
+  if to_regprocedure('public.bilevo_set_event_sales_enabled(uuid,boolean)') is not null then
+    execute 'revoke all on function public.bilevo_set_event_sales_enabled(uuid, boolean) from public, anon';
+    execute 'grant execute on function public.bilevo_set_event_sales_enabled(uuid, boolean) to authenticated';
+  end if;
+end;
+$;
 
 -- Trigger must reject anon requests (auth.uid() is NULL for both anon and service_role).
 create or replace function public.bilevo_guard_event_sales_owner()
@@ -79,6 +83,11 @@ begin
   end if;
   return new;
 end;
-$$;
+$;
+
+drop trigger if exists bilevo_guard_event_sales_owner on public.events;
+create trigger bilevo_guard_event_sales_owner
+before update of ticket_sales_enabled on public.events
+for each row execute function public.bilevo_guard_event_sales_owner();
 
 commit;
