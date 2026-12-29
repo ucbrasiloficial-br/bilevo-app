@@ -33,7 +33,7 @@ async function validSignature(req: Request, dataId: string, dataIdSource: string
     dataIdLength: dataId.length,
     dataIdSource,
     hasTimestamp: Boolean(timestamp),
-    timestampDigits: /^\\d+$/.test(timestamp),
+    timestampDigits: /^\d+$/.test(timestamp),
     hasV1: Boolean(received),
     v1Length: received.length,
     v1IsSha256Hex: /^[a-f0-9]{64}$/.test(received),
@@ -64,10 +64,16 @@ async function validSignature(req: Request, dataId: string, dataIdSource: string
     return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   };
 
+  const constantTimeEqual = (a: string, b: string) => {
+    if (a.length !== b.length) return false;
+    let difference = 0;
+    for (let i = 0; i < a.length; i++) difference |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    return difference === 0;
+  };
+
   const expected = await calculateHmac(secret);
   const rawMatches = /^[a-f0-9]{64}$/.test(received) &&
-    expected.length === received.length &&
-    expected === received;
+    constantTimeEqual(expected, received);
 
   // Diagnóstico adicional: verifica apenas se remover espaços externos faria
   // a assinatura coincidir. O segredo e os hashes nunca são registrados.
@@ -75,8 +81,7 @@ async function validSignature(req: Request, dataId: string, dataIdSource: string
     ? expected
     : await calculateHmac(secretTrimmed);
   const trimmedMatches = /^[a-f0-9]{64}$/.test(received) &&
-    trimmedExpected.length === received.length &&
-    trimmedExpected === received;
+    constantTimeEqual(trimmedExpected, received);
 
   if (!rawMatches) {
     console.error("Webhook MP: HMAC não confere.", {
@@ -107,17 +112,23 @@ Deno.serve(async (req) => {
     const body = req.method === "POST" ? await req.json() : {};
     const urlParams = new URL(req.url);
     const queryDataId = urlParams.searchParams.get("data.id") ??
-      urlParams.searchParams.get("data_id") ?? "";
-    const id = String(
-      queryDataId ||
-      body?.data?.id ||
-      urlParams.searchParams.get("id") ||
-      "",
-    );
+      urlParams.searchParams.get("data_id") ??
+      String(body?.data?.id ?? "");
+    const id = String(queryDataId);
     const type = String(body?.type ?? urlParams.searchParams.get("type") ?? "");
 
-    if (!id || (type && type !== "payment")) return reply({ received: true });
-    const signatureCheck = await validSignature(req, queryDataId || id, queryDataId ? "query.data.id" : "fallback.id");
+    // IPN legado usa ?id=...&topic=payment e não permite validar a origem
+    // com o segredo de Webhooks. Não processar nem aceitar como pagamento.
+    if (!id) {
+      const legacyId = urlParams.searchParams.get("id");
+      const legacyTopic = urlParams.searchParams.get("topic");
+      if (legacyId && legacyTopic === "payment") {
+        console.warn("Webhook MP: IPN legado ignorado; aguardando Webhook assinado com data.id.");
+      }
+      return reply({ received: true, ignored: "webhook_data_id_required" });
+    }
+    if (type && type !== "payment") return reply({ received: true });
+    const signatureCheck = await validSignature(req, id, "query.data.id_or_body.data.id");
     if (!signatureCheck.valid) {
       const status = signatureCheck.reason === "secret_missing" ? 503 : 401;
       return reply({ error: "Não foi possível validar a assinatura do webhook.", diagnostic: signatureCheck.reason }, status);
