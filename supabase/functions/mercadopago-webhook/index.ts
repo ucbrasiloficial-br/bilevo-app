@@ -6,7 +6,7 @@ const reply = (body: unknown, status = 200) =>
     headers: { "Content-Type": "application/json" },
   });
 
-async function validSignature(req: Request, dataId: string) {
+async function validSignature(req: Request, dataId: string, dataIdSource: string) {
   const secret = Deno.env.get("MERCADOPAGO_WEBHOOK_SECRET");
   if (!secret) {
     console.error("Webhook MP: MERCADOPAGO_WEBHOOK_SECRET ausente no ambiente.");
@@ -24,47 +24,77 @@ async function validSignature(req: Request, dataId: string) {
     if (key && value) parts[key] = value;
   }
 
-  if (!dataId || !parts.ts || !parts.v1 || !requestId) {
-    console.error("Webhook MP: cabeçalhos/parâmetros de assinatura ausentes.", {
-      hasDataId: Boolean(dataId),
-      hasTimestamp: Boolean(parts.ts),
-      hasV1: Boolean(parts.v1),
-      hasRequestId: Boolean(requestId),
-      hasSignature: Boolean(signature),
-    });
+  const timestamp = parts.ts ?? "";
+  const received = (parts.v1 ?? "").toLowerCase();
+  const manifest = `id:${dataId.toLowerCase()};request-id:${requestId};ts:${timestamp};`;
+  const secretTrimmed = secret.trim();
+  const diagnostics = {
+    hasDataId: Boolean(dataId),
+    dataIdLength: dataId.length,
+    dataIdSource,
+    hasTimestamp: Boolean(timestamp),
+    timestampDigits: /^\\d+$/.test(timestamp),
+    hasV1: Boolean(received),
+    v1Length: received.length,
+    v1IsSha256Hex: /^[a-f0-9]{64}$/.test(received),
+    hasRequestId: Boolean(requestId),
+    requestIdLength: requestId.length,
+    secretLength: secret.length,
+    secretTrimLength: secretTrimmed.length,
+    secretHasOuterWhitespace: secret !== secretTrimmed,
+    manifestLength: manifest.length,
+  };
+
+  if (!dataId || !timestamp || !received || !requestId) {
+    console.error("Webhook MP: campos de assinatura ausentes ou inválidos.", diagnostics);
     return { valid: false, reason: "signature_fields_missing" as const };
   }
 
-  // A documentação do Mercado Pago determina que o ID usado no manifesto
-  // venha do parâmetro data.id da URL (não do JSON do body).
-  const manifest = `id:${dataId.toLowerCase()};request-id:${requestId};ts:${parts.ts};`;
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const bytes = new Uint8Array(
-    await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(manifest)),
-  );
-  const expected = [...bytes]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
-  const received = parts.v1.toLowerCase();
-  if (!/^[a-f0-9]{64}$/.test(received) || expected.length !== received.length) {
-    console.error("Webhook MP: formato de assinatura inválido.");
-    return { valid: false, reason: "signature_mismatch" as const };
+  const calculateHmac = async (secretValue: string) => {
+    const key = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(secretValue),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+    const bytes = new Uint8Array(
+      await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(manifest)),
+    );
+    return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  };
+
+  const expected = await calculateHmac(secret);
+  const rawMatches = /^[a-f0-9]{64}$/.test(received) &&
+    expected.length === received.length &&
+    expected === received;
+
+  // Diagnóstico adicional: verifica apenas se remover espaços externos faria
+  // a assinatura coincidir. O segredo e os hashes nunca são registrados.
+  const trimmedExpected = secretTrimmed === secret
+    ? expected
+    : await calculateHmac(secretTrimmed);
+  const trimmedMatches = /^[a-f0-9]{64}$/.test(received) &&
+    trimmedExpected.length === received.length &&
+    trimmedExpected === received;
+
+  if (!rawMatches) {
+    console.error("Webhook MP: HMAC não confere.", {
+      ...diagnostics,
+      rawHmacMatches: false,
+      trimmedHmacMatches: trimmedMatches,
+    });
+    return {
+      valid: false,
+      reason: trimmedMatches ? "secret_outer_whitespace" as const : "signature_mismatch" as const,
+    };
   }
 
-  let diff = 0;
-  for (let i = 0; i < expected.length; i++) {
-    diff |= expected.charCodeAt(i) ^ received.charCodeAt(i);
-  }
-  if (diff !== 0) {
-    console.error("Webhook MP: HMAC não confere. Verifique se o secret pertence à aplicação/ambiente que gerou o Pix.");
-    return { valid: false, reason: "signature_mismatch" as const };
-  }
+  console.info("Webhook MP: assinatura validada.", {
+    ...diagnostics,
+    rawHmacMatches: true,
+    trimmedHmacMatches: true,
+  });
   return { valid: true as const, reason: "ok" as const };
 }
 
@@ -87,7 +117,7 @@ Deno.serve(async (req) => {
     const type = String(body?.type ?? urlParams.searchParams.get("type") ?? "");
 
     if (!id || (type && type !== "payment")) return reply({ received: true });
-    const signatureCheck = await validSignature(req, queryDataId || id);
+    const signatureCheck = await validSignature(req, queryDataId || id, queryDataId ? "query.data.id" : "fallback.id");
     if (!signatureCheck.valid) {
       const status = signatureCheck.reason === "secret_missing" ? 503 : 401;
       return reply({ error: "Não foi possível validar a assinatura do webhook.", diagnostic: signatureCheck.reason }, status);
