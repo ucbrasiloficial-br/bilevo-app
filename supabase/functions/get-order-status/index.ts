@@ -149,12 +149,37 @@ Deno.serve(async (req) => {
           const amountCents = Math.round(Number(payment.transaction_amount ?? 0) * 100);
           const currency = String(payment.currency_id ?? "BRL");
 
-          if (status === "approved") {
-            if (currency !== String(order.currency ?? "BRL") || amountCents !== Number(order.total_cents)) {
-              console.error("Pagamento aprovado com valor/moeda divergente", order.id, paymentId);
-              return reply({ error: "O pagamento foi localizado, mas precisa de conferência do valor." }, 409);
-            }
+          if (currency !== String(order.currency ?? "BRL") || amountCents !== Number(order.total_cents)) {
+            console.error("Pagamento com valor/moeda divergente", order.id, paymentId, {
+              amountCents, expectedCents: order.total_cents, currency, expectedCurrency: order.currency,
+            });
+            return reply({ error: "O pagamento foi localizado, mas valor/moeda não conferem com o pedido." }, 409);
+          }
 
+          // A mesma rotina atômica usada pelo webhook também recupera IDs que
+          // não chegaram a ser gravados durante a criação do Pix/checkout.
+          // Ela rejeita IDs já vinculados a outro pedido.
+          const { data: recorded, error: recordError } = await admin.rpc("bilevo_record_payment", {
+            p_order_id: order.id,
+            p_provider_payment_id: paymentId,
+            p_payment_method: payment.payment_method_id ?? "pix",
+            p_amount_cents: amountCents,
+            p_currency: currency,
+            p_pix_qr_code: null,
+            p_pix_copy_paste: null,
+            p_provider_payload: payment,
+          });
+          if (recordError || recorded !== true) {
+            console.error("Falha ao vincular pagamento durante recuperação", order.id, paymentId, {
+              code: recordError?.code ?? null,
+              message: recordError?.message ?? null,
+              details: recordError?.details ?? null,
+              hint: recordError?.hint ?? null,
+            });
+            return reply({ error: "Pagamento localizado, mas não foi possível vinculá-lo ao pedido." }, 409);
+          }
+
+          if (status === "approved") {
             const { error: txError } = await admin.from("payment_transactions").upsert({
               order_id: order.id,
               provider: "mercado_pago",
