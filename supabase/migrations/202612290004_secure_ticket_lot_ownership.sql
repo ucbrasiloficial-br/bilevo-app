@@ -72,47 +72,32 @@ using (
   )
 );
 
--- The sales toggle must independently verify ownership; UI visibility is not security.
-create or replace function public.bilevo_set_event_sales_enabled(
-  p_event_id uuid,
-  p_enabled boolean
-)
-returns boolean
+-- Protect sales toggles even when called through a SECURITY DEFINER RPC.
+create or replace function public.bilevo_guard_event_sales_owner()
+returns trigger
 language plpgsql
 security definer
 set search_path = public
 as $$
-declare
-  v_allowed boolean;
 begin
-  select (
-    public.is_admin()
-    or exists (
-      select 1
-      from public.events e
-      join public.organizers o on o.id = e.organizer_id
-      where e.id = p_event_id
-        and o.owner_id = auth.uid()
-    )
-  ) into v_allowed;
-
-  if not coalesce(v_allowed, false) then
-    raise exception 'Você não tem permissão para gerenciar os lotes deste evento.'
+  if auth.uid() is not null
+     and not public.is_admin()
+     and not exists (
+       select 1
+       from public.organizers o
+       where o.id = new.organizer_id
+         and o.owner_id = auth.uid()
+     ) then
+    raise exception 'Você não tem permissão para gerenciar as vendas deste evento.'
       using errcode = '42501';
   end if;
-
-  update public.events
-  set ticket_sales_enabled = p_enabled,
-      updated_at = now()
-  where id = p_event_id;
-
-  return found;
+  return new;
 end;
 $$;
 
-revoke all on function public.bilevo_set_event_sales_enabled(uuid, boolean)
-from public, anon;
-grant execute on function public.bilevo_set_event_sales_enabled(uuid, boolean)
-to authenticated;
+drop trigger if exists bilevo_guard_event_sales_owner on public.events;
+create trigger bilevo_guard_event_sales_owner
+before update of ticket_sales_enabled on public.events
+for each row execute function public.bilevo_guard_event_sales_owner();
 
 commit;
