@@ -107,18 +107,33 @@ class MyTicketsPage extends StatefulWidget{
 }
 class _MyTicketsPageState extends State<MyTicketsPage>{
  bool loading=true,recovering=false;List<Map<String,dynamic>> tickets=[];
- @override void initState(){super.initState();_load();}
- Future<void> _recoverPix()async{
-  setState(()=>recovering=true);
+ @override void initState(){super.initState();_recoverOrders();}
+ Future<void> _recoverOrders()async{
+  if(recovering)return;
+  if(mounted)setState(()=>recovering=true);
+  var checked=0,failures=0;
   try{
-   final r=await Supabase.instance.client.functions.invoke('get-order-status',body:{'order_id':'8b09dbc3-7909-469c-98f7-fc17376e7a3d'});
-   if(r.status<200||r.status>=300)throw Exception(r.data);
-   final d=Map<String,dynamic>.from(r.data as Map);
-   final status=(d['payment_status']??d['status']??'').toString();
-   if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(status=='approved'?'Pagamento confirmado. Atualizando seus ingressos...':'Consulta concluída: $status')));
+   final c=Supabase.instance.client,user=c.auth.currentUser;
+   if(user==null)return;
+   // Recupera todos os pedidos recentes desta conta, nunca um ID fixo de compra antiga.
+   final rows=await c.from('orders').select('id,status,total_cents')
+    .eq('customer_id',user.id).order('created_at',ascending:false).limit(30);
+   for(final row in rows){
+    final status=(row['status']??'').toString();
+    final total=int.tryParse((row['total_cents']??0).toString())??0;
+    if(total<=0||!['pending','paid'].contains(status))continue;
+    checked++;
+    try{
+     final result=await c.functions.invoke('get-order-status',body:{'order_id':row['id'].toString()});
+     if(result.status<200||result.status>=300)failures++;
+    }catch(_){failures++;}
+   }
    await _load();
+   if(mounted&&checked>0)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(
+    failures==0?'Pedidos consultados. Seus ingressos foram atualizados.':'Consulta concluída com $failures falha(s); tente atualizar novamente.')));
   }catch(e){
-   if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Não foi possível recuperar agora: $e')));
+   if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Não foi possível recuperar os pedidos: $e')));
+   await _load();
   }finally{if(mounted)setState(()=>recovering=false);}
  }
  Future<void> _load()async{
@@ -132,9 +147,9 @@ class _MyTicketsPageState extends State<MyTicketsPage>{
    const Text('Meus ingressos',style:TextStyle(fontSize:28,fontWeight:FontWeight.w800)),
    const SizedBox(height:10),
    SizedBox(width:double.infinity,child:OutlinedButton.icon(
-    onPressed:recovering?null:_recoverPix,
+    onPressed:recovering?null:_recoverOrders,
     icon:recovering?const SizedBox(width:16,height:16,child:CircularProgressIndicator(strokeWidth:2)):const Icon(Icons.sync),
-    label:Text(recovering?'Consultando pagamento...':'Recuperar meu Pix de R\$ 0,50'))),
+    label:Text(recovering?'Consultando seus pedidos...':'Atualizar / recuperar meus ingressos'))),
    if(tickets.isEmpty)const Padding(padding:EdgeInsets.only(top:28),child:Text('Seus ingressos confirmados aparecerão aqui.',textAlign:TextAlign.center,style:TextStyle(color:_muted))),
    ...tickets.map((t){
     final e=t['events'] is Map?Map<String,dynamic>.from(t['events']):<String,dynamic>{},lot=t['ticket_types'] is Map?Map<String,dynamic>.from(t['ticket_types']):<String,dynamic>{},qr=(t['qr_code_payload']??'').toString();
