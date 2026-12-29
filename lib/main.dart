@@ -121,7 +121,8 @@ class _MainShellState extends State<MainShell> {
         try {
           await Supabase.instance.client.functions.invoke('sync-mapa-cultura', body: const {});
         } catch (_) {
-          // A agenda já armazenada continua disponível mesmo se a fonte externa falhar.
+          // Tenta novamente em uma próxima atualização se a fonte estiver indisponível.
+          publicAgendaSyncAttempted = false;
         }
       }
       final rows = await Supabase.instance.client
