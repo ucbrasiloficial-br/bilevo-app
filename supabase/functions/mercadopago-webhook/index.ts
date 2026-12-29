@@ -109,29 +109,36 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const body = req.method === "POST" ? await req.json() : {};
+    let body: any = {};
+    if (req.method === "POST") {
+      const rawBody = await req.text();
+      if (rawBody) {
+        try { body = JSON.parse(rawBody); } catch { body = {}; }
+      }
+    }
     const urlParams = new URL(req.url);
     const queryDataId = urlParams.searchParams.get("data.id") ??
       urlParams.searchParams.get("data_id") ??
       String(body?.data?.id ?? "");
-    const id = String(queryDataId);
+    const legacyId = urlParams.searchParams.get("id");
+    const legacyTopic = urlParams.searchParams.get("topic");
+    // QR Code/Pix do Mercado Pago usa callback configurado na criação do pagamento.
+    // Esse fluxo pode chegar como IPN ?id=...&topic=payment e não possui x-signature.
+    const isQrCodeIpn = !queryDataId && Boolean(legacyId) && legacyTopic === "payment";
+    const id = String(queryDataId || (isQrCodeIpn ? legacyId : ""));
     const type = String(body?.type ?? urlParams.searchParams.get("type") ?? "");
 
-    // IPN legado usa ?id=...&topic=payment e não permite validar a origem
-    // com o segredo de Webhooks. Não processar nem aceitar como pagamento.
-    if (!id) {
-      const legacyId = urlParams.searchParams.get("id");
-      const legacyTopic = urlParams.searchParams.get("topic");
-      if (legacyId && legacyTopic === "payment") {
-        console.warn("Webhook MP: IPN legado ignorado; aguardando Webhook assinado com data.id.");
-      }
-      return reply({ received: true, ignored: "webhook_data_id_required" });
-    }
+    if (!id) return reply({ received: true, ignored: "payment_id_required" });
     if (type && type !== "payment") return reply({ received: true });
-    const signatureCheck = await validSignature(req, id, "query.data.id_or_body.data.id");
-    if (!signatureCheck.valid) {
-      const status = signatureCheck.reason === "secret_missing" ? 503 : 401;
-      return reply({ error: "Não foi possível validar a assinatura do webhook.", diagnostic: signatureCheck.reason }, status);
+
+    if (isQrCodeIpn) {
+      console.info("Webhook MP: callback QR Code recebido; validando pagamento diretamente na API e conferindo transação previamente registrada.");
+    } else {
+      const signatureCheck = await validSignature(req, id, "query.data.id_or_body.data.id");
+      if (!signatureCheck.valid) {
+        const status = signatureCheck.reason === "secret_missing" ? 503 : 401;
+        return reply({ error: "Não foi possível validar a assinatura do webhook.", diagnostic: signatureCheck.reason }, status);
+      }
     }
 
     const token = Deno.env.get("MERCADOPAGO_ACCESS_TOKEN");
@@ -165,6 +172,27 @@ Deno.serve(async (req) => {
       return reply({ error: "Falha ao consultar pedido." }, 500);
     }
     if (!order) return reply({ error: "Pedido não encontrado." }, 404);
+
+    // IPN/QR Code não tem HMAC. Só é aceito se o payment ID já tiver sido
+    // gravado pelo BILEVO na criação do Pix para exatamente este pedido.
+    if (isQrCodeIpn) {
+      const { data: registeredPayment, error: registeredPaymentError } = await admin
+        .from("payment_transactions")
+        .select("provider_payment_id")
+        .eq("order_id", orderId)
+        .eq("provider", "mercado_pago")
+        .eq("provider_payment_id", id)
+        .maybeSingle();
+
+      if (registeredPaymentError) {
+        console.error("Webhook QR Code: falha ao conferir transação previamente registrada", orderId, registeredPaymentError);
+        return reply({ error: "Falha ao conferir transação." }, 500);
+      }
+      if (!registeredPayment) {
+        console.warn("Webhook QR Code ignorado: ID não foi registrado pelo BILEVO para este pedido.", { orderId, paymentId: id });
+        return reply({ received: true, ignored: "unregistered_payment_id" });
+      }
+    }
 
     const rawStatus = String(payment.status ?? "pending");
     const status =
