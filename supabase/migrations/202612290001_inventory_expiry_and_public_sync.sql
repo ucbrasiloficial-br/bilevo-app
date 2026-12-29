@@ -81,4 +81,36 @@ $$;
 revoke all on function public.bilevo_claim_public_event_sync(integer) from public, anon, authenticated;
 grant execute on function public.bilevo_claim_public_event_sync(integer) to service_role;
 
+
+create table if not exists public.inventory_reconcile_control (
+  id smallint primary key check (id = 1),
+  last_started_at timestamptz not null default 'epoch'
+);
+insert into public.inventory_reconcile_control(id, last_started_at)
+values (1, 'epoch')
+on conflict (id) do nothing;
+alter table public.inventory_reconcile_control enable row level security;
+revoke all on public.inventory_reconcile_control from public, anon, authenticated;
+
+create or replace function public.bilevo_claim_inventory_reconcile(p_cooldown_seconds integer default 60)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $
+declare
+  v_updated integer;
+  v_cooldown integer := greatest(15, least(coalesce(p_cooldown_seconds, 60), 600));
+begin
+  update public.inventory_reconcile_control
+  set last_started_at = now()
+  where id = 1
+    and last_started_at <= now() - make_interval(secs => v_cooldown);
+  get diagnostics v_updated = row_count;
+  return v_updated = 1;
+end;
+$;
+revoke all on function public.bilevo_claim_inventory_reconcile(integer) from public, anon, authenticated;
+grant execute on function public.bilevo_claim_inventory_reconcile(integer) to service_role;
+
 commit;
