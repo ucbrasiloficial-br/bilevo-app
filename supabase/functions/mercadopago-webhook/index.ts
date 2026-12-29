@@ -6,18 +6,38 @@ const reply = (body: unknown, status = 200) =>
     headers: { "Content-Type": "application/json" },
   });
 
-async function validSignature(req: Request, id: string) {
+async function validSignature(req: Request, dataId: string) {
   const secret = Deno.env.get("MERCADOPAGO_WEBHOOK_SECRET");
-  if (!secret) return false;
+  if (!secret) {
+    console.error("Webhook MP: MERCADOPAGO_WEBHOOK_SECRET ausente no ambiente.");
+    return { valid: false, reason: "secret_missing" as const };
+  }
 
   const signature = req.headers.get("x-signature") ?? "";
   const requestId = req.headers.get("x-request-id") ?? "";
-  const parts = Object.fromEntries(
-    signature.split(",").map((part) => part.trim().split("=")),
-  );
-  if (!parts.ts || !parts.v1 || !requestId) return false;
+  const parts: Record<string, string> = {};
+  for (const part of signature.split(",")) {
+    const separator = part.indexOf("=");
+    if (separator < 0) continue;
+    const key = part.slice(0, separator).trim();
+    const value = part.slice(separator + 1).trim();
+    if (key && value) parts[key] = value;
+  }
 
-  const manifest = `id:${id};request-id:${requestId};ts:${parts.ts};`;
+  if (!dataId || !parts.ts || !parts.v1 || !requestId) {
+    console.error("Webhook MP: cabeçalhos/parâmetros de assinatura ausentes.", {
+      hasDataId: Boolean(dataId),
+      hasTimestamp: Boolean(parts.ts),
+      hasV1: Boolean(parts.v1),
+      hasRequestId: Boolean(requestId),
+      hasSignature: Boolean(signature),
+    });
+    return { valid: false, reason: "signature_fields_missing" as const };
+  }
+
+  // A documentação do Mercado Pago determina que o ID usado no manifesto
+  // venha do parâmetro data.id da URL (não do JSON do body).
+  const manifest = `id:${dataId.toLowerCase()};request-id:${requestId};ts:${parts.ts};`;
   const key = await crypto.subtle.importKey(
     "raw",
     new TextEncoder().encode(secret),
@@ -28,15 +48,24 @@ async function validSignature(req: Request, id: string) {
   const bytes = new Uint8Array(
     await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(manifest)),
   );
-  const expected = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("").toLowerCase();
-  const received = String(parts.v1).toLowerCase();
-  if (expected.length !== received.length) return false;
+  const expected = [...bytes]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+  const received = parts.v1.toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(received) || expected.length !== received.length) {
+    console.error("Webhook MP: formato de assinatura inválido.");
+    return { valid: false, reason: "signature_mismatch" as const };
+  }
 
   let diff = 0;
   for (let i = 0; i < expected.length; i++) {
     diff |= expected.charCodeAt(i) ^ received.charCodeAt(i);
   }
-  return diff === 0;
+  if (diff !== 0) {
+    console.error("Webhook MP: HMAC não confere. Verifique se o secret pertence à aplicação/ambiente que gerou o Pix.");
+    return { valid: false, reason: "signature_mismatch" as const };
+  }
+  return { valid: true as const, reason: "ok" as const };
 }
 
 Deno.serve(async (req) => {
@@ -47,16 +76,22 @@ Deno.serve(async (req) => {
   try {
     const body = req.method === "POST" ? await req.json() : {};
     const urlParams = new URL(req.url);
+    const queryDataId = urlParams.searchParams.get("data.id") ??
+      urlParams.searchParams.get("data_id") ?? "";
     const id = String(
-      body?.data?.id ??
-      urlParams.searchParams.get("data.id") ??
-      urlParams.searchParams.get("id") ??
+      queryDataId ||
+      body?.data?.id ||
+      urlParams.searchParams.get("id") ||
       "",
     );
     const type = String(body?.type ?? urlParams.searchParams.get("type") ?? "");
 
     if (!id || (type && type !== "payment")) return reply({ received: true });
-    if (!await validSignature(req, id)) return reply({ error: "Assinatura inválida." }, 401);
+    const signatureCheck = await validSignature(req, queryDataId || id);
+    if (!signatureCheck.valid) {
+      const status = signatureCheck.reason === "secret_missing" ? 503 : 401;
+      return reply({ error: "Não foi possível validar a assinatura do webhook.", diagnostic: signatureCheck.reason }, status);
+    }
 
     const token = Deno.env.get("MERCADOPAGO_ACCESS_TOKEN");
     if (!token) return reply({ error: "Gateway não configurado." }, 503);
