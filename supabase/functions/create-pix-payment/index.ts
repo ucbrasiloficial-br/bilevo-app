@@ -54,19 +54,6 @@ Deno.serve(async (req) => {
     }
 
     const admin = createClient(url, service);
-    // Libera reservas pendentes cujo Pix já ultrapassou o prazo de validade
-    // antes de calcular o estoque para um novo pedido.
-    const { data: expiredReservations, error: expiryError } = await admin.rpc("bilevo_expire_pending_orders", {
-      p_order_id: null,
-    });
-    if (expiryError) {
-      console.error("Falha ao liberar reservas expiradas antes do checkout", expiryError);
-      return reply({ error: "Não foi possível atualizar a disponibilidade dos ingressos. Tente novamente." }, 503);
-    }
-    if (Number(expiredReservations ?? 0) > 0) {
-      console.info("Reservas expiradas liberadas antes do checkout", expiredReservations);
-    }
-
     const { data: order, error: reserveError } = await admin.rpc("bilevo_reserve_order", {
       p_customer_id: userData.user.id,
       p_items: normalized,
