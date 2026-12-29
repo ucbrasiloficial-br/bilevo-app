@@ -21,24 +21,35 @@ Deno.serve(async (req) => {
     return reply({ error: "Backend configuration incomplete" }, 503);
   }
 
-  const userClient = createClient(url, anon, {
-    global: { headers: { Authorization: authorization } },
-  });
-  const { data: auth, error: authError } = await userClient.auth.getUser();
-  if (authError || !auth.user) return reply({ error: "Unauthorized" }, 401);
+  // A agenda é pública: visitantes autenticados ou anônimos podem solicitar
+  // sincronização. O banco aplica cooldown global para impedir abuso.
+  const isAnonymous = authorization === "Bearer " + anon || authorization === anon;
+  let isAdmin = false;
+  if (!isAnonymous) {
+    const userClient = createClient(url, anon, {
+      global: { headers: { Authorization: authorization } },
+    });
+    const { data: auth, error: authError } = await userClient.auth.getUser();
+    if (authError || !auth.user) return reply({ error: "Unauthorized" }, 401);
+    const { data: profile, error: profileError } = await userClient.from("profiles")
+      .select("role").eq("id", auth.user.id).maybeSingle();
+    if (profileError) return reply({ error: "Could not verify account", detail: profileError.message }, 403);
+    isAdmin = profile?.role === "admin";
+  }
 
-  // Read the caller's own profile with their JWT. The profiles RLS policy
-  // explicitly allows users to read their own row, avoiding reliance on a
-  // service-role secret name that may differ between Supabase project setups.
-  const { data: profile, error: profileError } = await userClient.from("profiles")
-    .select("role").eq("id", auth.user.id).maybeSingle();
-  if (profileError) {
-    return reply({ error: "Could not verify administrator profile", detail: profileError.message }, 403);
-  }
-  if (profile?.role !== "admin") {
-    return reply({ error: "Admin access required", detected_role: profile?.role ?? "profile_not_found" }, 403);
-  }
   const db = createClient(url, service);
+  if (!isAdmin) {
+    const { data: claimed, error: claimError } = await db.rpc("bilevo_claim_public_event_sync", {
+      p_cooldown_seconds: 900,
+    });
+    if (claimError) {
+      console.error("Falha ao reservar sincronização pública", claimError);
+      return reply({ error: "Não foi possível iniciar a atualização da agenda." }, 503);
+    }
+    if (claimed !== true) {
+      return reply({ status: "skipped", reason: "cooldown", note: "A agenda pública foi atualizada recentemente." });
+    }
+  }
 
   const now = new Date();
   const untilDate = new Date(now.getTime() + 180 * 86400000);
