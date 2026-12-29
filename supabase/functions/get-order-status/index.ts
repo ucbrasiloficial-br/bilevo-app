@@ -103,7 +103,7 @@ Deno.serve(async (req) => {
 
     // Se o ID não foi persistido no banco, recupera o pagamento pela referência
     // externa única do pedido. Isso também permite reconciliar pagamentos já feitos.
-    if (order.status !== "paid" && !paymentId && accessToken) {
+    if (Number(order.total_cents) > 0 && !paymentId && accessToken) {
       const searchUrl = new URL("https://api.mercadopago.com/v1/payments/search");
       searchUrl.searchParams.set("sort", "date_created");
       searchUrl.searchParams.set("criteria", "desc");
@@ -126,7 +126,7 @@ Deno.serve(async (req) => {
       if (exactMatch) paymentId = String(exactMatch.id);
     }
 
-    if (order.status !== "paid" && paymentId && accessToken) {
+    if (Number(order.total_cents) > 0 && paymentId && accessToken) {
       const mpResponse = await fetch(
         `https://api.mercadopago.com/v1/payments/${encodeURIComponent(paymentId)}`,
         { headers: { Authorization: `Bearer ${accessToken}` } },
