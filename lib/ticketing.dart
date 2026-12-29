@@ -112,9 +112,9 @@ class _MyTicketsPageState extends State<MyTicketsPage>{
  @override void initState(){
   super.initState();
   authSubscription=Supabase.instance.client.auth.onAuthStateChange.listen((state){
-   if(![AuthChangeEvent.signedIn,AuthChangeEvent.signedOut,AuthChangeEvent.userUpdated,AuthChangeEvent.userDeleted].contains(state.event))return;
+   if(![AuthChangeEvent.signedIn,AuthChangeEvent.signedOut,AuthChangeEvent.userUpdated].contains(state.event))return;
    sessionGeneration++;
-   if(mounted)setState(()=>{tickets=[],loading=true,recovering=false});
+   if(mounted)setState(() { tickets=[]; loading=true; recovering=false; });
    _recoverOrders();
   });
   _recoverOrders();
@@ -154,7 +154,7 @@ class _MyTicketsPageState extends State<MyTicketsPage>{
  }
  Future<void> _load()async{
   final c=Supabase.instance.client,u=c.auth.currentUser;
-  if(u==null){if(mounted)setState(()=>{tickets=[],loading=false});return;}
+  if(u==null){if(mounted)setState(() { tickets=[]; loading=false; });return;}
   try{
    final r=await c.from('tickets').select('id,status,qr_code_payload,events(title,venue_name,city),ticket_types(name)')
     .eq('owner_id',u.id).order('issued_at',ascending:false);
