@@ -18,14 +18,26 @@ class _TicketingPageState extends State<TicketingPage>{
  final Map<String,int> selected={};
  final name=TextEditingController(),price=TextEditingController(),fee=TextEditingController(text:'0'),stock=TextEditingController();
  String kind='paid';
- @override void initState(){super.initState();_load();}
- @override void dispose(){name.dispose();price.dispose();fee.dispose();stock.dispose();super.dispose();}
+ StreamSubscription<AuthState>? authSubscription;
+ @override void initState(){
+  super.initState();
+  authSubscription=Supabase.instance.client.auth.onAuthStateChange.listen((state){
+   if(![AuthChangeEvent.signedIn,AuthChangeEvent.signedOut,AuthChangeEvent.userUpdated].contains(state.event))return;
+   if(!mounted)return;
+   setState(()=>owner=false);
+   _load();
+  });
+  _load();
+ }
+ @override void dispose(){authSubscription?.cancel();name.dispose();price.dispose();fee.dispose();stock.dispose();super.dispose();}
  Future<void> _load()async{
   try{
    final c=Supabase.instance.client,e=await c.from('events').select('organizer_id,ticket_sales_enabled').eq('id',widget.eventId).single();
    sales=e['ticket_sales_enabled']==true;
    final o=await c.from('organizers').select('owner_id').eq('id',e['organizer_id']).maybeSingle();
-   owner=o?['owner_id']==c.auth.currentUser?.id;
+   final userId=c.auth.currentUser?.id;
+   // Never treat null == null as ownership: anonymous users must not see controls.
+   owner=userId!=null && o?['owner_id']!=null && o?['owner_id']==userId;
    final r=await c.from('ticket_types').select('id,name,price_cents,service_fee_cents,quantity_total,quantity_sold,quantity_reserved,ticket_kind,max_per_order').eq('event_id',widget.eventId).eq('active',true).eq('is_hidden',false).order('sort_order');
    lots=List<Map<String,dynamic>>.from(r);
   }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Falha ao carregar lotes: $e')));}
