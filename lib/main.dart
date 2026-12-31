@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'ticketing.dart';
+import 'check_in_scanner.dart';
 
 bool supabaseConfigured = false;
 
@@ -592,6 +593,7 @@ class ProfilePage extends StatefulWidget {
 class _ProfilePageState extends State<ProfilePage> {
   User? user;
   String role = 'customer';
+  bool canCheckIn = false;
   bool loading = true;
   StreamSubscription<AuthState>? authSubscription;
 
@@ -601,7 +603,7 @@ class _ProfilePageState extends State<ProfilePage> {
     _refreshAccount();
     authSubscription = Supabase.instance.client.auth.onAuthStateChange.listen((state) {
       if (![AuthChangeEvent.signedIn, AuthChangeEvent.signedOut, AuthChangeEvent.userUpdated].contains(state.event)) return;
-      if (mounted) setState(() { user = null; role = 'customer'; loading = true; });
+      if (mounted) setState(() { user = null; role = 'customer'; canCheckIn = false; loading = true; });
       _refreshAccount();
     });
   }
@@ -613,15 +615,29 @@ class _ProfilePageState extends State<ProfilePage> {
     if (!supabaseConfigured) { if (mounted) setState(() => loading = false); return; }
     final current = Supabase.instance.client.auth.currentUser;
     String currentRole = 'customer';
+    bool approvedOrganizer = false;
     if (current != null) {
       try {
         final profile = await Supabase.instance.client.from('profiles')
             .select('role').eq('id', current.id).maybeSingle();
         currentRole = (profile?['role'] ?? 'customer').toString();
       } catch (_) { currentRole = 'customer'; }
+      if (currentRole != 'admin') {
+        try {
+          final organizer = await Supabase.instance.client.from('organizers')
+              .select('id').eq('owner_id', current.id)
+              .eq('verification_status', 'approved').maybeSingle();
+          approvedOrganizer = organizer != null;
+        } catch (_) { approvedOrganizer = false; }
+      }
     }
     if (!mounted || Supabase.instance.client.auth.currentUser?.id != current?.id) return;
-    setState(() { user = current; role = currentRole; loading = false; });
+    setState(() {
+      user = current;
+      role = currentRole;
+      canCheckIn = approvedOrganizer;
+      loading = false;
+    });
   }
 
   Future<void> _openAuthentication() async {
@@ -677,6 +693,17 @@ class _ProfilePageState extends State<ProfilePage> {
           trailing: const Icon(Icons.chevron_right_rounded, color: muted),
           onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AdminPanelPage())),
         ),
+        if (role == 'admin' || canCheckIn)
+          ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+            leading: const Icon(Icons.qr_code_scanner_rounded, color: Color(0xFF80B7FF)),
+            title: const Text('Validar ingressos', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+            subtitle: const Text('Leitor QR Code e controle de entrada', style: TextStyle(color: muted, fontSize: 11)),
+            trailing: const Icon(Icons.chevron_right_rounded, color: muted),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) => CheckInScannerPage(isAdmin: role == 'admin'),
+            )),
+          ),
         ListTile(
           contentPadding: const EdgeInsets.symmetric(horizontal: 4),
           leading: const Icon(Icons.logout_rounded, color: Color(0xFF80B7FF)),
