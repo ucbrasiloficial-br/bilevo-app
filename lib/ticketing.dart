@@ -261,3 +261,183 @@ class _PixPaymentDialogState extends State<PixPaymentDialog>{
   );
  }
 }
+
+
+class PurchaseHistoryPage extends StatefulWidget {
+  const PurchaseHistoryPage({super.key});
+  @override
+  State<PurchaseHistoryPage> createState() => _PurchaseHistoryPageState();
+}
+
+class _PurchaseHistoryPageState extends State<PurchaseHistoryPage> {
+  bool loading = true;
+  String? error;
+  List<Map<String, dynamic>> orders = [];
+
+  @override
+  void initState() { super.initState(); _load(); }
+
+  String money(dynamic value) {
+    final cents = int.tryParse(value.toString()) ?? 0;
+    return 'R\$ \${(cents / 100).toStringAsFixed(2).replaceAll('.', ',')}';
+  }
+
+  String statusLabel(Map<String, dynamic> order) {
+    final status = (order['status'] ?? '').toString();
+    final payment = (order['payment_status'] ?? '').toString();
+    if (status == 'paid' || payment == 'approved') return 'Pagamento aprovado';
+    if (status == 'pending') return 'Aguardando pagamento';
+    if (status == 'cancelled' || payment == 'cancelled') return 'Cancelado';
+    if (status == 'refunded' || payment == 'refunded') return 'Reembolsado';
+    if (status == 'expired') return 'Expirado';
+    if (payment == 'rejected') return 'Pagamento recusado';
+    return 'Em processamento';
+  }
+
+  Color statusColor(Map<String, dynamic> order) {
+    final status = (order['status'] ?? '').toString();
+    final payment = (order['payment_status'] ?? '').toString();
+    if (status == 'paid' || payment == 'approved') return const Color(0xFF55D6A0);
+    if (status == 'pending') return const Color(0xFFFFC46B);
+    if (status == 'refunded' || status == 'cancelled' || status == 'expired' ||
+        payment == 'rejected' || payment == 'cancelled' || payment == 'refunded') {
+      return const Color(0xFFFF8585);
+    }
+    return const Color(0xFF9AA8BD);
+  }
+
+  Future<void> _load() async {
+    try {
+      final client = Supabase.instance.client;
+      final user = client.auth.currentUser;
+      if (user == null) throw Exception('Entre na sua conta para consultar suas compras.');
+      final rows = await client
+          .from('orders')
+          .select('id,status,payment_status,total_cents,created_at,order_items(quantity,line_total_cents,ticket_types(name,events(title,city,starts_at)))')
+          .eq('customer_id', user.id)
+          .order('created_at', ascending: false)
+          .limit(100);
+      if (!mounted || client.auth.currentUser?.id != user.id) return;
+      setState(() {
+        orders = List<Map<String, dynamic>>.from(rows);
+        loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() { error = e.toString(); loading = false; });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Histórico de compras')),
+      body: loading
+          ? const Center(child: CircularProgressIndicator())
+          : error != null
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      const Icon(Icons.error_outline_rounded, size: 42, color: Color(0xFFFF8585)),
+                      const SizedBox(height: 12),
+                      const Text('Não foi possível carregar seu histórico.', textAlign: TextAlign.center),
+                      const SizedBox(height: 8),
+                      Text(error!, textAlign: TextAlign.center,
+                          style: const TextStyle(color: Color(0xFF9AA8BD), fontSize: 11)),
+                      const SizedBox(height: 14),
+                      FilledButton(onPressed: () { setState(() { loading = true; error = null; }); _load(); },
+                          child: const Text('Tentar novamente')),
+                    ]),
+                  ),
+                )
+              : orders.isEmpty
+                  ? const Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(28),
+                        child: Column(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(Icons.receipt_long_outlined, size: 52, color: Color(0xFF83B8FF)),
+                          SizedBox(height: 14),
+                          Text('Suas compras aparecerão aqui.',
+                              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                          SizedBox(height: 6),
+                          Text('Quando você comprar ou reservar um ingresso, poderá acompanhar o pedido nesta tela.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: Color(0xFF9AA8BD), fontSize: 12)),
+                        ]),
+                      ),
+                    )
+                  : RefreshIndicator(
+                      onRefresh: _load,
+                      child: ListView(
+                        padding: const EdgeInsets.all(16),
+                        children: [
+                          const Text('SEUS PEDIDOS',
+                              style: TextStyle(color: Color(0xFF9AA8BD), letterSpacing: 2,
+                                  fontSize: 10, fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 12),
+                          ...orders.map((order) {
+                            final created = DateTime.tryParse((order['created_at'] ?? '').toString())?.toLocal();
+                            final items = order['order_items'] is List
+                                ? List<Map<String, dynamic>>.from(order['order_items'] as List)
+                                : <Map<String, dynamic>>[];
+                            final itemCount = items.fold<int>(0, (sum, item) =>
+                                sum + (int.tryParse((item['quantity'] ?? 0).toString()) ?? 0));
+                            final firstItem = items.isNotEmpty ? items.first : <String, dynamic>{};
+                            final lot = firstItem['ticket_types'] is Map
+                                ? Map<String, dynamic>.from(firstItem['ticket_types'] as Map)
+                                : <String, dynamic>{};
+                            final event = lot['events'] is Map
+                                ? Map<String, dynamic>.from(lot['events'] as Map)
+                                : <String, dynamic>{};
+                            final status = statusLabel(order);
+                            final orderId = order['id'].toString();
+                            return Container(
+                              margin: const EdgeInsets.only(bottom: 12),
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF111827),
+                                borderRadius: BorderRadius.circular(17),
+                                border: Border.all(color: Colors.white.withValues(alpha: .06)),
+                              ),
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                Row(children: [
+                                  const Icon(Icons.receipt_long_rounded, color: Color(0xFF83B8FF)),
+                                  const SizedBox(width: 9),
+                                  Expanded(child: Text('Pedido #\${orderId.substring(0, orderId.length < 8 ? orderId.length : 8).toUpperCase()}',
+                                      style: const TextStyle(fontWeight: FontWeight.bold))),
+                                  Text(money(order['total_cents']),
+                                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                                ]),
+                                const SizedBox(height: 12),
+                                Text(event['title']?.toString() ?? 'Pedido BILEVO',
+                                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                                if ((event['city'] ?? '').toString().isNotEmpty)
+                                  Text(event['city'].toString(),
+                                      style: const TextStyle(color: Color(0xFF9AA8BD), fontSize: 11)),
+                                const SizedBox(height: 7),
+                                Text('\$itemCount ingresso(s) · \${items.length} lote(s)',
+                                    style: const TextStyle(color: Color(0xFF9AA8BD), fontSize: 11)),
+                                if (created != null)
+                                  Text('Compra em \${created.day.toString().padLeft(2, '0')}/\${created.month.toString().padLeft(2, '0')}/\${created.year} às \${created.hour.toString().padLeft(2, '0')}:\${created.minute.toString().padLeft(2, '0')}',
+                                      style: const TextStyle(color: Color(0xFF9AA8BD), fontSize: 11)),
+                                const SizedBox(height: 12),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                                  decoration: BoxDecoration(
+                                    color: statusColor(order).withValues(alpha: .12),
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                  child: Text(status.toUpperCase(),
+                                      style: TextStyle(color: statusColor(order), fontSize: 10,
+                                          fontWeight: FontWeight.bold, letterSpacing: .5)),
+                                ),
+                              ]),
+                            );
+                          }),
+                        ],
+                      ),
+                    ),
+    );
+  }
+}
