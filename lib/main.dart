@@ -711,7 +711,13 @@ class _ProfilePageState extends State<ProfilePage> {
           onTap: _signOut),
       ],
       const Divider(height: 28, color: Color(0xFF263248)),
-      const ProfileOption(icon: Icons.receipt_long_outlined, title: 'Histórico de compras'),
+      ProfileOption(
+        icon: Icons.receipt_long_outlined,
+        title: 'Histórico de compras',
+        onTap: signedIn
+          ? () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PurchaseHistoryPage()))
+          : _openAuthentication,
+      ),
       const ProfileOption(icon: Icons.favorite_border_rounded, title: 'Eventos favoritos'),
       const ProfileOption(icon: Icons.help_outline_rounded, title: 'Ajuda e suporte'),
       ProfileOption(
