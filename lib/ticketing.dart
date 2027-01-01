@@ -279,7 +279,7 @@ class _PurchaseHistoryPageState extends State<PurchaseHistoryPage> {
 
   String money(dynamic value) {
     final cents = int.tryParse(value.toString()) ?? 0;
-    return 'R\$ \${(cents / 100).toStringAsFixed(2).replaceAll('.', ',')}';
+    return 'R\$ ${(cents / 100).toStringAsFixed(2).replaceAll('.', ',')}';
   }
 
   String statusLabel(Map<String, dynamic> order) {
@@ -404,7 +404,7 @@ class _PurchaseHistoryPageState extends State<PurchaseHistoryPage> {
                                 Row(children: [
                                   const Icon(Icons.receipt_long_rounded, color: Color(0xFF83B8FF)),
                                   const SizedBox(width: 9),
-                                  Expanded(child: Text('Pedido #\${orderId.substring(0, orderId.length < 8 ? orderId.length : 8).toUpperCase()}',
+                                  Expanded(child: Text('Pedido #${orderId.substring(0, orderId.length < 8 ? orderId.length : 8).toUpperCase()}',
                                       style: const TextStyle(fontWeight: FontWeight.bold))),
                                   Text(money(order['total_cents']),
                                       style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
@@ -416,10 +416,10 @@ class _PurchaseHistoryPageState extends State<PurchaseHistoryPage> {
                                   Text(event['city'].toString(),
                                       style: const TextStyle(color: Color(0xFF9AA8BD), fontSize: 11)),
                                 const SizedBox(height: 7),
-                                Text('\$itemCount ingresso(s) · \${items.length} lote(s)',
+                                Text('$itemCount ingresso(s) · ${items.length} lote(s)',
                                     style: const TextStyle(color: Color(0xFF9AA8BD), fontSize: 11)),
                                 if (created != null)
-                                  Text('Compra em \${created.day.toString().padLeft(2, '0')}/\${created.month.toString().padLeft(2, '0')}/\${created.year} às \${created.hour.toString().padLeft(2, '0')}:\${created.minute.toString().padLeft(2, '0')}',
+                                  Text('Compra em ${created.day.toString().padLeft(2, '0')}/${created.month.toString().padLeft(2, '0')}/${created.year} às ${created.hour.toString().padLeft(2, '0')}:${created.minute.toString().padLeft(2, '0')}',
                                       style: const TextStyle(color: Color(0xFF9AA8BD), fontSize: 11)),
                                 const SizedBox(height: 12),
                                 Container(
