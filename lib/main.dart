@@ -319,7 +319,10 @@ class HomePage extends StatelessWidget {
                   const Text('BILEVO', style: TextStyle(fontSize: 22, letterSpacing: 2.5, fontWeight: FontWeight.w900)),
                   const Spacer(),
                   IconButton(
-                    onPressed: () {},
+                    tooltip: 'Notificações',
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const NotificationsPage()),
+                    ),
                     icon: const Icon(Icons.notifications_none_rounded, color: Colors.white),
                     style: IconButton.styleFrom(backgroundColor: panel),
                   ),
@@ -2044,3 +2047,120 @@ class _FavoriteEventsPageState extends State<FavoriteEventsPage> {
  );
 }
 
+
+
+class NotificationsPage extends StatefulWidget {
+ const NotificationsPage({super.key});
+ @override
+ State<NotificationsPage> createState() => _NotificationsPageState();
+}
+
+class _NotificationsPageState extends State<NotificationsPage> {
+ bool loading=true;
+ String? error;
+ List<Map<String,dynamic>> notifications=[];
+
+ @override
+ void initState(){super.initState();_load();}
+
+ Future<void> _load() async {
+  try{
+   final client=Supabase.instance.client;
+   final user=client.auth.currentUser;
+   if(user==null)throw Exception('Entre na sua conta para consultar notificações.');
+   final rows=await client.from('notifications')
+    .select('id,title,body,notification_type,reference_id,read_at,created_at')
+    .eq('user_id',user.id).order('created_at',ascending:false).limit(100);
+   if(!mounted||client.auth.currentUser?.id!=user.id)return;
+   setState(()=>notifications=List<Map<String,dynamic>>.from(rows));
+  }catch(e){
+   if(mounted)setState(()=>error=e.toString());
+  }finally{
+   if(mounted)setState(()=>loading=false);
+  }
+ }
+
+ Future<void> _markRead(String id) async {
+  final user=Supabase.instance.client.auth.currentUser;
+  if(user==null)return;
+  try{
+   final stamp=DateTime.now().toUtc().toIso8601String();
+   await Supabase.instance.client.from('notifications').update({'read_at':stamp})
+    .eq('id',id).eq('user_id',user.id);
+   if(mounted)setState((){
+    final index=notifications.indexWhere((n)=>n['id'].toString()==id);
+    if(index>=0)notifications[index]['read_at']=stamp;
+   });
+  }catch(e){
+   if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Não foi possível marcar como lida: $e')));
+  }
+ }
+
+ @override
+ Widget build(BuildContext context){
+  final unread=notifications.where((n)=>n['read_at']==null).length;
+  return Scaffold(
+   appBar:AppBar(title:const Text('Notificações'),actions:[
+    if(unread>0)Padding(
+     padding:const EdgeInsets.only(right:14),
+     child:Center(child:Text('$unread não lida(s)',style:const TextStyle(color:Color(0xFF83B8FF),fontSize:11))),
+    ),
+   ]),
+   body:loading?const Center(child:CircularProgressIndicator())
+    :error!=null?Center(child:Padding(padding:const EdgeInsets.all(24),child:Column(
+      mainAxisSize:MainAxisSize.min,children:[
+       const Icon(Icons.notifications_off_outlined,size:44,color:Color(0xFF9AA8BD)),
+       const SizedBox(height:12),
+       const Text('Não foi possível carregar notificações.',textAlign:TextAlign.center),
+       const SizedBox(height:8),
+       Text(error!,textAlign:TextAlign.center,style:const TextStyle(color:Color(0xFF9AA8BD),fontSize:11)),
+       const SizedBox(height:14),
+       FilledButton(onPressed:(){setState((){loading=true;error=null;});_load();},child:const Text('Tentar novamente')),
+      ],
+     )))
+    :notifications.isEmpty?const Center(child:Padding(padding:EdgeInsets.all(28),child:Column(
+      mainAxisSize:MainAxisSize.min,children:[
+       Icon(Icons.notifications_none_rounded,size:54,color:Color(0xFF83B8FF)),
+       SizedBox(height:14),
+       Text('Tudo tranquilo por aqui.',style:TextStyle(fontWeight:FontWeight.bold,fontSize:16)),
+       SizedBox(height:6),
+       Text('Avisos sobre pagamentos, ingressos e pedidos aparecerão nesta tela.',
+        textAlign:TextAlign.center,style:TextStyle(color:Color(0xFF9AA8BD),fontSize:12)),
+      ],
+     )))
+    :RefreshIndicator(onRefresh:_load,child:ListView(padding:const EdgeInsets.all(16),children:[
+      ...notifications.map((n){
+       final read=n['read_at']!=null;
+       final created=DateTime.tryParse((n['created_at']??'').toString())?.toLocal();
+       final date=created==null?'':created.day.toString().padLeft(2,'0')+'/'+created.month.toString().padLeft(2,'0')+'/'+created.year+' · '+created.hour.toString().padLeft(2,'0')+':'+created.minute.toString().padLeft(2,'0');
+       final type=(n['notification_type']??'').toString();
+       final icon=type=='order_paid'?Icons.check_circle_rounded:type=='order_refunded'?Icons.currency_exchange_rounded:type=='order_cancelled'?Icons.info_outline_rounded:Icons.notifications_active_rounded;
+       return InkWell(
+        onTap:read?null:()=>_markRead(n['id'].toString()),
+        borderRadius:BorderRadius.circular(16),
+        child:Container(
+         margin:const EdgeInsets.only(bottom:10),
+         padding:const EdgeInsets.all(15),
+         decoration:BoxDecoration(
+          color:const Color(0xFF111827),
+          borderRadius:BorderRadius.circular(16),
+          border:Border.all(color:read?Colors.white.withValues(alpha:.05):const Color(0xFF287BFF).withValues(alpha:.45)),
+         ),
+         child:Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Icon(icon,color:read?const Color(0xFF9AA8BD):const Color(0xFF83B8FF),size:23),
+          const SizedBox(width:12),
+          Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+           Text((n['title']??'Aviso BILEVO').toString(),style:TextStyle(fontWeight:read?FontWeight.w600:FontWeight.w800)),
+           const SizedBox(height:5),
+           Text((n['body']??'').toString(),style:const TextStyle(color:Color(0xFFB7C3D5),fontSize:12,height:1.4)),
+           if(date.isNotEmpty)Padding(padding:const EdgeInsets.only(top:8),child:Text(date,style:const TextStyle(color:Color(0xFF8795AA),fontSize:10))),
+          ])),
+          if(!read)Container(width:7,height:7,decoration:const BoxDecoration(color:Color(0xFF287BFF),shape:BoxShape.circle)),
+         ]),
+        ),
+       );
+      }),
+    ])),
+  );
+ }
+}
