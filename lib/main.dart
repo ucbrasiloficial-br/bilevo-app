@@ -728,7 +728,13 @@ class _ProfilePageState extends State<ProfilePage> {
           ? () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const FavoriteEventsPage()))
           : _openAuthentication,
       ),
-      const ProfileOption(icon: Icons.help_outline_rounded, title: 'Ajuda e suporte'),
+      ProfileOption(
+        icon: Icons.help_outline_rounded,
+        title: 'Ajuda e suporte',
+        onTap: signedIn
+          ? () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SupportCenterPage()))
+          : _openAuthentication,
+      ),
       ProfileOption(
         icon: Icons.business_center_outlined,
         title: 'Quero organizar eventos',
@@ -739,6 +745,160 @@ class _ProfilePageState extends State<ProfilePage> {
       const SizedBox(height: 20),
       const Text('Versão 1.0.0 • BILEVO', textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 10)),
     ]));
+  }
+}
+
+class SupportCenterPage extends StatefulWidget {
+  const SupportCenterPage({super.key});
+  @override
+  State<SupportCenterPage> createState() => _SupportCenterPageState();
+}
+
+class _SupportCenterPageState extends State<SupportCenterPage> {
+  final subject = TextEditingController();
+  final message = TextEditingController();
+  String category = 'Pagamento';
+  bool loading = true;
+  bool sending = false;
+  String? error;
+  List<Map<String, dynamic>> requests = [];
+
+  @override
+  void initState() { super.initState(); _loadRequests(); }
+
+  @override
+  void dispose() { subject.dispose(); message.dispose(); super.dispose(); }
+
+  Future<void> _loadRequests() async {
+    final current = Supabase.instance.client.auth.currentUser;
+    if (!supabaseConfigured || current == null) {
+      if (mounted) setState(() { loading = false; error = 'Entre na sua conta para acompanhar suas solicitações.'; });
+      return;
+    }
+    try {
+      final rows = await Supabase.instance.client.from('support_requests')
+          .select('id,category,subject,message,status,admin_reply,created_at,updated_at')
+          .eq('user_id', current.id).order('created_at', ascending: false).limit(50);
+      if (mounted) setState(() { requests = List<Map<String, dynamic>>.from(rows); loading = false; error = null; });
+    } catch (e) {
+      if (mounted) setState(() { loading = false; error = 'Não foi possível carregar suas solicitações. \${e.toString()}'; });
+    }
+  }
+
+  Future<void> _submit() async {
+    final title = subject.text.trim();
+    final body = message.text.trim();
+    if (title.length < 4 || body.length < 12) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Informe um assunto e descreva o problema com pelo menos 12 caracteres.')));
+      return;
+    }
+    final current = Supabase.instance.client.auth.currentUser;
+    if (current == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Entre na sua conta para enviar uma solicitação.')));
+      return;
+    }
+    setState(() => sending = true);
+    try {
+      await Supabase.instance.client.from('support_requests').insert({
+        'user_id': current.id, 'category': category, 'subject': title, 'message': body,
+      });
+      subject.clear();
+      message.clear();
+      await _loadRequests();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Solicitação enviada. Você poderá acompanhar a resposta nesta tela.')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Não foi possível enviar: \${e.toString()}')));
+    } finally {
+      if (mounted) setState(() => sending = false);
+    }
+  }
+
+  String _statusLabel(String value) {
+    switch (value) {
+      case 'in_progress': return 'Em análise';
+      case 'answered': return 'Respondido';
+      case 'closed': return 'Encerrado';
+      default: return 'Recebido';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Ajuda e suporte')),
+      body: RefreshIndicator(
+        onRefresh: _loadRequests,
+        child: ListView(padding: const EdgeInsets.all(18), children: [
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(colors: [Color(0xFF17396B), Color(0xFF111827)]),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: electric.withValues(alpha: .25)),
+            ),
+            child: const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Icon(Icons.support_agent_rounded, color: Color(0xFF82B9FF), size: 30),
+              SizedBox(height: 12),
+              Text('Como podemos ajudar?', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+              SizedBox(height: 5),
+              Text('Envie sua dúvida ou relate um problema com pagamentos, ingressos ou eventos. Acompanhe o andamento nesta tela.', style: TextStyle(color: Color(0xFFD0D9E8), fontSize: 12, height: 1.45)),
+            ]),
+          ),
+          const SizedBox(height: 22),
+          const Text('NOVA SOLICITAÇÃO', style: TextStyle(color: muted, fontSize: 10, letterSpacing: 1.5, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 10),
+          DropdownButtonFormField<String>(
+            initialValue: category,
+            decoration: const InputDecoration(labelText: 'Assunto', filled: true, fillColor: panel, border: OutlineInputBorder()),
+            items: const ['Pagamento', 'Ingresso e QR Code', 'Evento', 'Conta e cadastro', 'Organizador', 'Outro'].map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
+            onChanged: (v) { if (v != null) setState(() => category = v); },
+          ),
+          const SizedBox(height: 10),
+          TextField(controller: subject, maxLength: 100, decoration: const InputDecoration(labelText: 'Título da solicitação', hintText: 'Ex.: Pix pago, mas ingresso não apareceu', filled: true, fillColor: panel, border: OutlineInputBorder())),
+          const SizedBox(height: 8),
+          TextField(controller: message, minLines: 4, maxLines: 7, maxLength: 2000, decoration: const InputDecoration(labelText: 'Descreva o que aconteceu', alignLabelWithHint: true, filled: true, fillColor: panel, border: OutlineInputBorder())),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: sending ? null : _submit,
+            icon: sending ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.send_rounded),
+            label: Text(sending ? 'Enviando...' : 'Enviar solicitação'),
+          ),
+          const SizedBox(height: 26),
+          const Text('MINHAS SOLICITAÇÕES', style: TextStyle(color: muted, fontSize: 10, letterSpacing: 1.5, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 10),
+          if (loading) const Center(child: Padding(padding: EdgeInsets.all(22), child: CircularProgressIndicator())),
+          if (!loading && error != null) Padding(padding: const EdgeInsets.all(12), child: Text(error!, style: const TextStyle(color: muted))),
+          if (!loading && error == null && requests.isEmpty) const Padding(padding: EdgeInsets.all(18), child: Center(child: Text('Você ainda não enviou solicitações.', style: TextStyle(color: muted)))),
+          ...requests.map((item) {
+            final status = (item['status'] ?? 'open').toString();
+            final reply = (item['admin_reply'] ?? '').toString().trim();
+            final created = DateTime.tryParse((item['created_at'] ?? '').toString())?.toLocal();
+            final date = created == null ? '' : '\${created.day.toString().padLeft(2, '0')}/\${created.month.toString().padLeft(2, '0')}/\${created.year}';
+            return Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(15), border: Border.all(color: Colors.white.withValues(alpha: .06))),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Expanded(child: Text((item['subject'] ?? 'Solicitação').toString(), style: const TextStyle(fontWeight: FontWeight.w700))),
+                  Container(padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5), decoration: BoxDecoration(color: electric.withValues(alpha: .15), borderRadius: BorderRadius.circular(20)), child: Text(_statusLabel(status), style: const TextStyle(color: Color(0xFF8DBDFF), fontSize: 10, fontWeight: FontWeight.bold))),
+                ]),
+                const SizedBox(height: 6),
+                Text('\${item['category'] ?? 'Outro'} • $date', style: const TextStyle(color: muted, fontSize: 11)),
+                const SizedBox(height: 8),
+                Text((item['message'] ?? '').toString(), style: const TextStyle(fontSize: 12, height: 1.4)),
+                if (reply.isNotEmpty) ...[
+                  const Divider(height: 20, color: Color(0xFF29364A)),
+                  const Text('RESPOSTA DO SUPORTE', style: TextStyle(color: Color(0xFF82B9FF), fontSize: 10, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 5),
+                  Text(reply, style: const TextStyle(fontSize: 12, height: 1.4)),
+                ],
+              ]),
+            );
+          }),
+        ]),
+      ),
+    );
   }
 }
 
