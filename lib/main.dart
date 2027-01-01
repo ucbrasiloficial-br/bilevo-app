@@ -1938,7 +1938,7 @@ class _EventDetailsPageState extends State<EventDetailsPage> {
       },
       icon:const Icon(Icons.open_in_new),label:const Text('Consultar fonte do evento')),
     ],
-    const SizedBox(height:20),Text('Fonte: \${event.sourceName}',style:const TextStyle(color:muted,fontSize:11)),
+    const SizedBox(height:20),Text('Fonte: ${event.sourceName}',style:const TextStyle(color:muted,fontSize:11)),
    ]))),
   ]),
  );
@@ -1992,7 +1992,7 @@ class _FavoriteEventsPageState extends State<FavoriteEventsPage> {
   String date=(favorite['date_label']??'Data a confirmar').toString();
   if(isBilevo && event['starts_at']!=null) {
    final starts=DateTime.tryParse(event['starts_at'].toString())?.toLocal();
-   if(starts!=null)date='\${starts.day.toString().padLeft(2,'0')}/\${starts.month.toString().padLeft(2,'0')}/\${starts.year} · \${starts.hour.toString().padLeft(2,'0')}:\${starts.minute.toString().padLeft(2,'0')}';
+   if(starts!=null)date='${starts.day.toString().padLeft(2,'0')}/${starts.month.toString().padLeft(2,'0')}/${starts.year} · ${starts.hour.toString().padLeft(2,'0')}:${starts.minute.toString().padLeft(2,'0')}';
   }
   return EventItem(
    id:isBilevo?event['id'].toString():null,
