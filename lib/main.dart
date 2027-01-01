@@ -2132,7 +2132,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
       ...notifications.map((n){
        final read=n['read_at']!=null;
        final created=DateTime.tryParse((n['created_at']??'').toString())?.toLocal();
-       final date=created==null?'':created.day.toString().padLeft(2,'0')+'/'+created.month.toString().padLeft(2,'0')+'/'+created.year+' · '+created.hour.toString().padLeft(2,'0')+':'+created.minute.toString().padLeft(2,'0');
+       final date=created==null?'':'${created.day.toString().padLeft(2,'0')}/${created.month.toString().padLeft(2,'0')}/${created.year} · ${created.hour.toString().padLeft(2,'0')}:${created.minute.toString().padLeft(2,'0')}';
        final type=(n['notification_type']??'').toString();
        final icon=type=='order_paid'?Icons.check_circle_rounded:type=='order_refunded'?Icons.currency_exchange_rounded:type=='order_cancelled'?Icons.info_outline_rounded:Icons.notifications_active_rounded;
        return InkWell(
