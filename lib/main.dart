@@ -718,7 +718,13 @@ class _ProfilePageState extends State<ProfilePage> {
           ? () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PurchaseHistoryPage()))
           : _openAuthentication,
       ),
-      const ProfileOption(icon: Icons.favorite_border_rounded, title: 'Eventos favoritos'),
+      ProfileOption(
+        icon: Icons.favorite_border_rounded,
+        title: 'Eventos favoritos',
+        onTap: signedIn
+          ? () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const FavoriteEventsPage()))
+          : _openAuthentication,
+      ),
       const ProfileOption(icon: Icons.help_outline_rounded, title: 'Ajuda e suporte'),
       ProfileOption(
         icon: Icons.business_center_outlined,
@@ -1805,20 +1811,236 @@ class _AdminPanelPageState extends State<AdminPanelPage> {
   }
 }
 
-class EventDetailsPage extends StatelessWidget {
+class EventDetailsPage extends StatefulWidget {
  const EventDetailsPage({required this.event,super.key});
  final EventItem event;
- @override Widget build(BuildContext context)=>Scaffold(backgroundColor:ink,body:CustomScrollView(slivers:[
-  SliverAppBar(expandedHeight:250,pinned:true,backgroundColor:ink,flexibleSpace:FlexibleSpaceBar(background:Container(
-   decoration:BoxDecoration(gradient:LinearGradient(colors:event.colors,begin:Alignment.topLeft,end:Alignment.bottomRight)),
-   child:Stack(children:[Positioned(right:-20,top:30,child:Icon(event.icon,size:230,color:Colors.white.withValues(alpha:.1))),Positioned(left:22,bottom:28,right:20,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(event.category,style:const TextStyle(letterSpacing:2,fontWeight:FontWeight.bold,fontSize:11)),const SizedBox(height:8),Text(event.title,style:const TextStyle(fontSize:28,fontWeight:FontWeight.w900))]))]),
-  ))),
-  SliverPadding(padding:const EdgeInsets.all(22),sliver:SliverToBoxAdapter(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-   Text(event.date),const SizedBox(height:8),Text(event.city,style:const TextStyle(color:muted)),const SizedBox(height:22),
-   const Text('Sobre o evento',style:TextStyle(fontSize:19,fontWeight:FontWeight.bold)),const SizedBox(height:8),Text(event.description,style:const TextStyle(color:muted,height:1.5)),const SizedBox(height:24),
-   if(event.isBilevo&&event.id!=null)SizedBox(width:double.infinity,height:52,child:FilledButton.icon(onPressed:()=>Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>TicketingPage(eventId:event.id!,eventTitle:event.title))),icon:const Icon(Icons.confirmation_number_rounded),label:const Text('Ver lotes e comprar ingressos'),style:FilledButton.styleFrom(backgroundColor:electric)))
-   else ...[const Text('Ingressos',style:TextStyle(fontSize:19,fontWeight:FontWeight.bold)),const SizedBox(height:8),Text(event.ticketNote,style:const TextStyle(color:muted,fontSize:12)),OutlinedButton.icon(onPressed:event.sourceUrl.isEmpty?null:()async{final u=Uri.tryParse(event.sourceUrl);if(u!=null&&await canLaunchUrl(u))await launchUrl(u,mode:LaunchMode.externalApplication);},icon:const Icon(Icons.open_in_new),label:const Text('Consultar fonte do evento'))],
-   const SizedBox(height:20),Text('Fonte: ${event.sourceName}',style:const TextStyle(color:muted,fontSize:11)),
-  ]))),
- ]));
+ @override
+ State<EventDetailsPage> createState() => _EventDetailsPageState();
 }
+
+class _EventDetailsPageState extends State<EventDetailsPage> {
+ bool favoriteLoading = true;
+ bool isFavorite = false;
+ EventItem get event => widget.event;
+
+ @override
+ void initState() {
+  super.initState();
+  _loadFavorite();
+ }
+
+ Future<void> _loadFavorite() async {
+  final user = Supabase.instance.client.auth.currentUser;
+  if (user == null || (!event.isBilevo && event.sourceUrl.isEmpty)) {
+   if (mounted) setState(() => favoriteLoading = false);
+   return;
+  }
+  try {
+   var query = Supabase.instance.client.from('event_favorites').select('id').eq('user_id', user.id);
+   query = event.isBilevo ? query.eq('event_id', event.id!) : query.eq('source_url', event.sourceUrl);
+   final row = await query.maybeSingle();
+   if (mounted) setState(() { isFavorite = row != null; favoriteLoading = false; });
+  } catch (_) {
+   if (mounted) setState(() => favoriteLoading = false);
+  }
+ }
+
+ Future<void> _toggleFavorite() async {
+  final user = Supabase.instance.client.auth.currentUser;
+  if (user == null) {
+   ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Entre na sua conta para salvar favoritos.')));
+   return;
+  }
+  if (!event.isBilevo && event.sourceUrl.isEmpty) {
+   ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Este evento não possui um link de origem para ser salvo.')));
+   return;
+  }
+  setState(() => favoriteLoading = true);
+  try {
+   final client = Supabase.instance.client;
+   if (isFavorite) {
+    var query = client.from('event_favorites').delete().eq('user_id', user.id);
+    query = event.isBilevo ? query.eq('event_id', event.id!) : query.eq('source_url', event.sourceUrl);
+    await query;
+    if (mounted) {
+     setState(() { isFavorite = false; favoriteLoading = false; });
+     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Evento removido dos favoritos.')));
+    }
+   } else {
+    await client.from('event_favorites').insert({
+     'user_id': user.id,
+     'event_id': event.isBilevo ? event.id : null,
+     'source_url': event.isBilevo ? null : event.sourceUrl,
+     'event_title': event.title,
+     'city': event.city,
+     'category': event.category,
+     'date_label': event.date,
+    });
+    if (mounted) {
+     setState(() { isFavorite = true; favoriteLoading = false; });
+     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Evento salvo nos favoritos.')));
+    }
+   }
+  } catch (e) {
+   if (mounted) {
+    setState(() => favoriteLoading = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Não foi possível atualizar favorito: $e')));
+   }
+  }
+ }
+
+ @override
+ Widget build(BuildContext context) => Scaffold(
+  backgroundColor: ink,
+  body: CustomScrollView(slivers:[
+   SliverAppBar(
+    expandedHeight:250,
+    pinned:true,
+    backgroundColor:ink,
+    actions:[
+     IconButton(
+      tooltip:isFavorite?'Remover dos favoritos':'Salvar nos favoritos',
+      onPressed:favoriteLoading?null:_toggleFavorite,
+      icon:Icon(isFavorite?Icons.favorite_rounded:Icons.favorite_border_rounded,
+       color:isFavorite?const Color(0xFFFF6D91):Colors.white),
+     ),
+    ],
+    flexibleSpace:FlexibleSpaceBar(background:Container(
+     decoration:BoxDecoration(gradient:LinearGradient(colors:event.colors,begin:Alignment.topLeft,end:Alignment.bottomRight)),
+     child:Stack(children:[
+      Positioned(right:-20,top:30,child:Icon(event.icon,size:230,color:Colors.white.withValues(alpha:.1))),
+      Positioned(left:22,bottom:28,right:20,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+       Text(event.category,style:const TextStyle(letterSpacing:2,fontWeight:FontWeight.bold,fontSize:11)),
+       const SizedBox(height:8),
+       Text(event.title,style:const TextStyle(fontSize:28,fontWeight:FontWeight.w900)),
+      ])),
+     ]),
+    )),
+   ),
+   SliverPadding(padding:const EdgeInsets.all(22),sliver:SliverToBoxAdapter(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+    Text(event.date),const SizedBox(height:8),Text(event.city,style:const TextStyle(color:muted)),const SizedBox(height:22),
+    const Text('Sobre o evento',style:TextStyle(fontSize:19,fontWeight:FontWeight.bold)),
+    const SizedBox(height:8),Text(event.description,style:const TextStyle(color:muted,height:1.5)),
+    const SizedBox(height:24),
+    if(event.isBilevo&&event.id!=null)
+     SizedBox(width:double.infinity,height:52,child:FilledButton.icon(
+      onPressed:()=>Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>TicketingPage(eventId:event.id!,eventTitle:event.title))),
+      icon:const Icon(Icons.confirmation_number_rounded),label:const Text('Ver lotes e comprar ingressos'),
+      style:FilledButton.styleFrom(backgroundColor:electric)))
+    else ...[
+     const Text('Ingressos',style:TextStyle(fontSize:19,fontWeight:FontWeight.bold)),
+     const SizedBox(height:8),
+     Text(event.ticketNote,style:const TextStyle(color:muted,fontSize:12)),
+     OutlinedButton.icon(
+      onPressed:event.sourceUrl.isEmpty?null:()async{
+       final u=Uri.tryParse(event.sourceUrl);
+       if(u!=null&&await canLaunchUrl(u))await launchUrl(u,mode:LaunchMode.externalApplication);
+      },
+      icon:const Icon(Icons.open_in_new),label:const Text('Consultar fonte do evento')),
+    ],
+    const SizedBox(height:20),Text('Fonte: \${event.sourceName}',style:const TextStyle(color:muted,fontSize:11)),
+   ]))),
+  ]),
+ );
+}
+
+class FavoriteEventsPage extends StatefulWidget {
+ const FavoriteEventsPage({super.key});
+ @override
+ State<FavoriteEventsPage> createState() => _FavoriteEventsPageState();
+}
+
+class _FavoriteEventsPageState extends State<FavoriteEventsPage> {
+ bool loading = true;
+ String? error;
+ List<Map<String,dynamic>> favorites = [];
+
+ @override
+ void initState() { super.initState(); _load(); }
+
+ Future<void> _load() async {
+  try {
+   final client = Supabase.instance.client;
+   final user = client.auth.currentUser;
+   if (user == null) throw Exception('Entre na sua conta para consultar favoritos.');
+   final rows = await client.from('event_favorites')
+    .select('id,event_id,source_url,event_title,city,category,date_label,events(id,title,description,category,venue_name,city,state_code,starts_at,terms_url,authorization_reference)')
+    .eq('user_id',user.id).order('created_at',ascending:false);
+   if (!mounted || client.auth.currentUser?.id != user.id) return;
+   setState(() { favorites=List<Map<String,dynamic>>.from(rows); loading=false; });
+  } catch(e) {
+   if(!mounted)return;
+   setState(() { error=e.toString(); loading=false; });
+  }
+ }
+
+ Future<void> _remove(String id) async {
+  try {
+   final user=Supabase.instance.client.auth.currentUser;
+   if(user==null)return;
+   await Supabase.instance.client.from('event_favorites').delete().eq('id',id).eq('user_id',user.id);
+   if(mounted)setState(()=>favorites.removeWhere((f)=>f['id'].toString()==id));
+  } catch(e) {
+   if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Não foi possível remover: $e')));
+  }
+ }
+
+ EventItem _toEvent(Map<String,dynamic> favorite) {
+  final raw=favorite['events'];
+  final event=raw is Map?Map<String,dynamic>.from(raw):<String,dynamic>{};
+  final isBilevo=event.isNotEmpty;
+  String date=(favorite['date_label']??'Data a confirmar').toString();
+  if(isBilevo && event['starts_at']!=null) {
+   final starts=DateTime.tryParse(event['starts_at'].toString())?.toLocal();
+   if(starts!=null)date='\${starts.day.toString().padLeft(2,'0')}/\${starts.month.toString().padLeft(2,'0')}/\${starts.year} · \${starts.hour.toString().padLeft(2,'0')}:\${starts.minute.toString().padLeft(2,'0')}';
+  }
+  return EventItem(
+   id:isBilevo?event['id'].toString():null,
+   isBilevo:isBilevo,
+   title:(isBilevo?event['title']:favorite['event_title']??'Evento').toString(),
+   category:(isBilevo?event['category']:favorite['category']??'EVENTO').toString(),
+   city:(isBilevo?[event['city'],event['state_code']].where((v)=>v!=null&&v.toString().isNotEmpty).join(', '):favorite['city']??'').toString(),
+   date:date,
+   price:'Consulte a fonte do evento',
+   tag:isBilevo?'BILEVO':'FAVORITO',
+   icon:Icons.favorite_rounded,
+   colors:const [Color(0xFF173B86),Color(0xFF287BFF)],
+   description:(isBilevo?event['description']:'Evento salvo nos seus favoritos.').toString(),
+   sourceName:isBilevo?'Organizador BILEVO':'Fonte externa',
+   sourceUrl:(isBilevo?event['terms_url']??event['authorization_reference']:favorite['source_url']??'').toString(),
+   ticketNote:'Consulte as informações atualizadas na fonte do evento.',
+  );
+ }
+
+ @override
+ Widget build(BuildContext context)=>Scaffold(
+  appBar:AppBar(title:const Text('Eventos favoritos')),
+  body:loading?const Center(child:CircularProgressIndicator())
+   :error!=null?Center(child:Padding(padding:const EdgeInsets.all(24),child:Text('Não foi possível carregar favoritos.\\n$error',textAlign:TextAlign.center)))
+   :favorites.isEmpty?const Center(child:Padding(padding:EdgeInsets.all(26),child:Column(mainAxisSize:MainAxisSize.min,children:[
+    Icon(Icons.favorite_border_rounded,size:52,color:Color(0xFF83B8FF)),
+    SizedBox(height:14),
+    Text('Sua lista está vazia.',style:TextStyle(fontWeight:FontWeight.bold,fontSize:16)),
+    SizedBox(height:6),
+    Text('Toque no coração de um evento para salvá-lo aqui.',textAlign:TextAlign.center,style:TextStyle(color:muted,fontSize:12)),
+   ])))
+   :RefreshIndicator(onRefresh:_load,child:ListView(padding:const EdgeInsets.all(16),children:[
+    const Text('SALVOS POR VOCÊ',style:TextStyle(color:muted,fontSize:10,letterSpacing:2,fontWeight:FontWeight.bold)),
+    const SizedBox(height:12),
+    ...favorites.map((favorite){
+     final event=_toEvent(favorite);
+     return Dismissible(
+      key:ValueKey(favorite['id']),
+      direction:DismissDirection.endToStart,
+      onDismissed:(_)=>_remove(favorite['id'].toString()),
+      background:Container(alignment:Alignment.centerRight,padding:const EdgeInsets.only(right:20),margin:const EdgeInsets.only(bottom:12),decoration:BoxDecoration(color:const Color(0xFF8B263B),borderRadius:BorderRadius.circular(17)),child:const Icon(Icons.delete_outline,color:Colors.white)),
+      child:Padding(padding:const EdgeInsets.only(bottom:12),child:EventListCard(
+       event:event,
+       onTap:()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>EventDetailsPage(event:event))),
+      )),
+     );
+    }),
+   ])),
+ );
+}
+
