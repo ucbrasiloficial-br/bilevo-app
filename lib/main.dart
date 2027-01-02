@@ -1232,15 +1232,6 @@ class _OrganizerCenterPageState extends State<OrganizerCenterPage> {
             const Text('Cadastro não aprovado. Entre em contato com o suporte para corrigir os dados.', style: TextStyle(color: muted)),
             OutlinedButton(onPressed: _loadOrganizer, child: const Text('Atualizar situação')),
           ] else ...[
-            OutlinedButton.icon(
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                builder: (_) => OrganizerEventsPage(organizerId: organizer!['id'].toString()),
-              )),
-              icon: const Icon(Icons.event_note_rounded),
-              label: const Text('Meus eventos e vendas'),
-              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-            ),
-            const SizedBox(height: 9),
             const Text('Gestão da organização', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
             const SizedBox(height: 6),
             const Text('Eventos, vendas, cupons e resultados ficam reunidos em um único painel.', style: TextStyle(color: muted, fontSize: 12)),
@@ -1421,6 +1412,13 @@ class _OrganizerEditEventPageState extends State<OrganizerEditEventPage> {
         'starts_at': startsAt.toUtc().toIso8601String(), 'image_url': finalImageUrl.isEmpty ? null : finalImageUrl,
       }).eq('id', widget.event['id'].toString()).eq('organizer_id', widget.organizerId);
       if (!mounted) return; ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Dados do evento atualizados.'))); Navigator.pop(context, true);
+    } on StorageException catch (e) {
+      if (mounted) {
+        final message = e.statusCode == '404' || e.message.toLowerCase().contains('bucket not found')
+            ? 'O armazenamento de fotos ainda não foi configurado no Supabase. Execute a migration 202701020004_event_cover_upload.sql e tente novamente.'
+            : 'Falha ao enviar a foto: ' + e.message;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+      }
     } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Não foi possível salvar o evento: $e'))); }
     finally { if (mounted) setState(() { saving = false; uploading = false; }); }
   }
