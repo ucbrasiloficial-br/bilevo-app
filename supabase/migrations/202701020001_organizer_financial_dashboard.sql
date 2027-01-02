@@ -24,41 +24,48 @@ begin
   end if;
 
   select jsonb_build_object(
-    'paid_orders', coalesce((select count(*) from public.orders ord
-      where ord.status = 'paid' and exists (select 1 from public.order_items oi
-        join public.ticket_types tt on tt.id = oi.ticket_type_id
-        join public.events ev on ev.id = tt.event_id
-        where oi.order_id = ord.id and ev.organizer_id = p_organizer_id)), 0),
-    'paid_total_cents', coalesce((select sum(ord.total_cents) from public.orders ord
-      where ord.status = 'paid' and exists (select 1 from public.order_items oi
-        join public.ticket_types tt on tt.id = oi.ticket_type_id
-        join public.events ev on ev.id = tt.event_id
-        where oi.order_id = ord.id and ev.organizer_id = p_organizer_id)), 0),
+    'paid_orders', coalesce((select count(distinct ord.id)
+      from public.orders ord
+      join public.order_items oi on oi.order_id = ord.id
+      join public.ticket_types tt on tt.id = oi.ticket_type_id
+      join public.events ev on ev.id = tt.event_id
+      where ord.status = 'paid' and ev.organizer_id = p_organizer_id), 0),
+    'paid_total_cents', coalesce((select sum(oi.line_total_cents + tt.service_fee_cents * oi.quantity)
+      from public.orders ord
+      join public.order_items oi on oi.order_id = ord.id
+      join public.ticket_types tt on tt.id = oi.ticket_type_id
+      join public.events ev on ev.id = tt.event_id
+      where ord.status = 'paid' and ev.organizer_id = p_organizer_id), 0),
     'ticket_sales_cents', coalesce((select sum(oi.line_total_cents)
-      from public.order_items oi join public.orders ord on ord.id = oi.order_id and ord.status = 'paid'
+      from public.orders ord
+      join public.order_items oi on oi.order_id = ord.id
       join public.ticket_types tt on tt.id = oi.ticket_type_id
       join public.events ev on ev.id = tt.event_id
-      where ev.organizer_id = p_organizer_id), 0),
-    'fees_cents', coalesce((select sum(ord.fees_cents) from public.orders ord
-      where ord.status = 'paid' and exists (select 1 from public.order_items oi
-        join public.ticket_types tt on tt.id = oi.ticket_type_id
-        join public.events ev on ev.id = tt.event_id
-        where oi.order_id = ord.id and ev.organizer_id = p_organizer_id)), 0),
-    'pending_orders', coalesce((select count(*) from public.orders ord
-      where ord.status = 'pending' and exists (select 1 from public.order_items oi
-        join public.ticket_types tt on tt.id = oi.ticket_type_id
-        join public.events ev on ev.id = tt.event_id
-        where oi.order_id = ord.id and ev.organizer_id = p_organizer_id)), 0),
-    'pending_total_cents', coalesce((select sum(ord.total_cents) from public.orders ord
-      where ord.status = 'pending' and exists (select 1 from public.order_items oi
-        join public.ticket_types tt on tt.id = oi.ticket_type_id
-        join public.events ev on ev.id = tt.event_id
-        where oi.order_id = ord.id and ev.organizer_id = p_organizer_id), 0),
+      where ord.status = 'paid' and ev.organizer_id = p_organizer_id), 0),
+    'fees_cents', coalesce((select sum(tt.service_fee_cents * oi.quantity)
+      from public.orders ord
+      join public.order_items oi on oi.order_id = ord.id
+      join public.ticket_types tt on tt.id = oi.ticket_type_id
+      join public.events ev on ev.id = tt.event_id
+      where ord.status = 'paid' and ev.organizer_id = p_organizer_id), 0),
+    'pending_orders', coalesce((select count(distinct ord.id)
+      from public.orders ord
+      join public.order_items oi on oi.order_id = ord.id
+      join public.ticket_types tt on tt.id = oi.ticket_type_id
+      join public.events ev on ev.id = tt.event_id
+      where ord.status = 'pending' and ev.organizer_id = p_organizer_id), 0),
+    'pending_total_cents', coalesce((select sum(oi.line_total_cents + tt.service_fee_cents * oi.quantity)
+      from public.orders ord
+      join public.order_items oi on oi.order_id = ord.id
+      join public.ticket_types tt on tt.id = oi.ticket_type_id
+      join public.events ev on ev.id = tt.event_id
+      where ord.status = 'pending' and ev.organizer_id = p_organizer_id), 0),
     'tickets_sold', coalesce((select sum(oi.quantity)
-      from public.order_items oi join public.orders ord on ord.id = oi.order_id and ord.status = 'paid'
+      from public.orders ord
+      join public.order_items oi on oi.order_id = ord.id
       join public.ticket_types tt on tt.id = oi.ticket_type_id
       join public.events ev on ev.id = tt.event_id
-      where ev.organizer_id = p_organizer_id), 0),
+      where ord.status = 'paid' and ev.organizer_id = p_organizer_id), 0),
     'payout_pending_cents', coalesce((select sum(amount_cents) from public.organizer_payouts
       where organizer_id = p_organizer_id and status in ('pending','approved','processing')), 0),
     'payout_paid_cents', coalesce((select sum(amount_cents) from public.organizer_payouts
@@ -68,7 +75,8 @@ begin
         'tickets_sold', x.tickets_sold, 'ticket_sales_cents', x.ticket_sales_cents)
         order by x.ticket_sales_cents desc)
       from (
-        select ev.id event_id, ev.title, coalesce(sum(oi.quantity),0)::bigint tickets_sold,
+        select ev.id event_id, ev.title,
+          coalesce(sum(case when ord.status = 'paid' then oi.quantity else 0 end),0)::bigint tickets_sold,
           coalesce(sum(case when ord.status = 'paid' then oi.line_total_cents else 0 end),0)::bigint ticket_sales_cents
         from public.events ev
         left join public.ticket_types tt on tt.event_id = ev.id
@@ -79,11 +87,12 @@ begin
       ) x
     ), '[]'::jsonb),
     'daily_sales', coalesce((
-      select jsonb_agg(jsonb_build_object('day', d.day::text, 'amount_cents', coalesce(s.amount_cents,0)) order by d.day)
+      select jsonb_agg(jsonb_build_object('day', d.day::date::text, 'amount_cents', coalesce(s.amount_cents,0)) order by d.day)
       from generate_series(current_date - 13, current_date, interval '1 day') d(day)
       left join (
         select ord.paid_at::date day, sum(oi.line_total_cents)::bigint amount_cents
-        from public.orders ord join public.order_items oi on oi.order_id = ord.id
+        from public.orders ord
+        join public.order_items oi on oi.order_id = ord.id
         join public.ticket_types tt on tt.id = oi.ticket_type_id
         join public.events ev on ev.id = tt.event_id
         where ord.status = 'paid' and ord.paid_at >= current_date - 13
