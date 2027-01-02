@@ -1375,7 +1375,7 @@ class _OrganizerCheckInReportPageState extends State<OrganizerCheckInReportPage>
                       ClipRRect(
                         borderRadius: BorderRadius.circular(20),
                         child: LinearProgressIndicator(
-                          value: percent.clamp(0.0, 1.0),
+                          value: percent.clamp(0.0, 1.0).toDouble(),
                           minHeight: 10,
                           backgroundColor: Colors.white24,
                           valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
