@@ -16,7 +16,7 @@ class _TicketingPageState extends State<TicketingPage>{
  bool loading=true,busy=false,owner=false,sales=false;
  List<Map<String,dynamic>> lots=[];
  final Map<String,int> selected={};
- final name=TextEditingController(),price=TextEditingController(),fee=TextEditingController(text:'0'),stock=TextEditingController();
+ final name=TextEditingController(),price=TextEditingController(),fee=TextEditingController(text:'0'),stock=TextEditingController(),couponCode=TextEditingController();
  String kind='paid';
  StreamSubscription<AuthState>? authSubscription;
  @override void initState(){
@@ -29,7 +29,7 @@ class _TicketingPageState extends State<TicketingPage>{
   });
   _load();
  }
- @override void dispose(){authSubscription?.cancel();name.dispose();price.dispose();fee.dispose();stock.dispose();super.dispose();}
+ @override void dispose(){authSubscription?.cancel();name.dispose();price.dispose();fee.dispose();stock.dispose();couponCode.dispose();super.dispose();}
  Future<void> _load()async{
   try{
    final c=Supabase.instance.client,e=await c.from('events').select('organizer_id,ticket_sales_enabled').eq('id',widget.eventId).single();
