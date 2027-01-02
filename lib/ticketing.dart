@@ -78,7 +78,7 @@ class _TicketingPageState extends State<TicketingPage>{
   if(items.isEmpty){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Escolha ao menos um ingresso.')));return;}
   setState(()=>busy=true);
   try{
-   final r=await c.functions.invoke('create-pix-payment',body:{'items':items});
+   final r=await c.functions.invoke('create-pix-payment',body:{'items':items,'coupon_code':couponCode.text.trim().isEmpty?null:couponCode.text.trim().toUpperCase()});
    final d=Map<String,dynamic>.from(r.data as Map);
    if(r.status<200||r.status>=300)throw Exception(d['error']??'Não foi possível iniciar o pagamento.');
    if(d['free']==true){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Ingresso gratuito emitido! Veja Meus ingressos.')));return;}
@@ -108,7 +108,7 @@ class _TicketingPageState extends State<TicketingPage>{
      ]),
     ]));
    }),
-   if(!owner)...[const SizedBox(height:14),if(!canBuy)const Text('As vendas ainda não estão abertas.',textAlign:TextAlign.center,style:TextStyle(color:_muted)),FilledButton(onPressed:busy||!canBuy?null:_buy,style:FilledButton.styleFrom(backgroundColor:_blue,minimumSize:const Size.fromHeight(50)),child:busy?const CircularProgressIndicator():const Text('Continuar para pagamento')),const Text('O ingresso só é emitido após confirmação do pagamento.',textAlign:TextAlign.center,style:TextStyle(color:_muted,fontSize:10))],
+   if(!owner)...[const SizedBox(height:14),TextField(controller:couponCode,textCapitalization:TextCapitalization.characters,decoration:const InputDecoration(labelText:'Cupom promocional (opcional)',hintText:'Digite seu código',prefixIcon:Icon(Icons.local_offer_outlined))),const SizedBox(height:10),if(!canBuy)const Text('As vendas ainda não estão abertas.',textAlign:TextAlign.center,style:TextStyle(color:_muted)),FilledButton(onPressed:busy||!canBuy?null:_buy,style:FilledButton.styleFrom(backgroundColor:_blue,minimumSize:const Size.fromHeight(50)),child:busy?const CircularProgressIndicator():const Text('Continuar para pagamento')),const Text('O ingresso só é emitido após confirmação do pagamento.',textAlign:TextAlign.center,style:TextStyle(color:_muted,fontSize:10))],
   ]));
  }
 }
