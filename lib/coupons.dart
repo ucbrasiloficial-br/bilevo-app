@@ -87,7 +87,7 @@ class _OrganizerCouponsPageState extends State<OrganizerCouponsPage> {
               value: type, decoration: const InputDecoration(labelText: 'Tipo de desconto'),
               items: const [
                 DropdownMenuItem(value: 'percent', child: Text('Percentual (%)')),
-                DropdownMenuItem(value: 'fixed', child: Text('Valor fixo (R$)')),
+                DropdownMenuItem(value: 'fixed', child: Text('Valor fixo (R\$)')),
               ],
               onChanged: (v) => refresh(() => type = v ?? 'percent'),
             ),
@@ -170,7 +170,7 @@ class _OrganizerCouponsPageState extends State<OrganizerCouponsPage> {
 
   String _discount(Map<String, dynamic> c) {
     final n = int.tryParse(c['discount_value'].toString()) ?? 0;
-    return c['discount_type'] == 'percent' ? '$n% de desconto' : 'R$ ${(n / 100).toStringAsFixed(2).replaceAll('.', ',')} de desconto';
+    return c['discount_type'] == 'percent' ? '$n% de desconto' : 'R\$ ${(n / 100).toStringAsFixed(2).replaceAll('.', ',')} de desconto';
   }
 
   @override
