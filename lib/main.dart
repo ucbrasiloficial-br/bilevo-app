@@ -1273,6 +1273,150 @@ class _OrganizerCenterPageState extends State<OrganizerCenterPage> {
   }
 }
 
+class OrganizerCheckInReportPage extends StatefulWidget {
+  final String eventId;
+  final String eventTitle;
+  const OrganizerCheckInReportPage({super.key, required this.eventId, required this.eventTitle});
+  @override
+  State<OrganizerCheckInReportPage> createState() => _OrganizerCheckInReportPageState();
+}
+
+class _OrganizerCheckInReportPageState extends State<OrganizerCheckInReportPage> {
+  bool loading = true;
+  String? error;
+  Map<String, dynamic> report = {};
+
+  @override
+  void initState() { super.initState(); _load(); }
+
+  Future<void> _load() async {
+    if (mounted) setState(() { loading = true; error = null; });
+    try {
+      final result = await Supabase.instance.client.rpc(
+        'bilevo_event_checkin_summary',
+        params: {'p_event_id': widget.eventId},
+      );
+      if (!mounted) return;
+      setState(() {
+        report = Map<String, dynamic>.from(result as Map);
+        loading = false;
+      });
+    } catch (e) {
+      if (mounted) setState(() { error = e.toString(); loading = false; });
+    }
+  }
+
+  int _number(String key) => int.tryParse((report[key] ?? 0).toString()) ?? 0;
+
+  Widget _metric(String label, int value, IconData icon, Color color) {
+    return Container(
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(15)),
+      child: Row(children: [
+        Container(
+          width: 42, height: 42,
+          decoration: BoxDecoration(color: color.withValues(alpha: .14), borderRadius: BorderRadius.circular(12)),
+          child: Icon(icon, color: color),
+        ),
+        const SizedBox(width: 12),
+        Expanded(child: Text(label, style: const TextStyle(color: muted, fontSize: 12))),
+        Text(value.toString(), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+      ]),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final total = _number('total');
+    final entered = _number('checked_in');
+    final remaining = _number('valid');
+    final percent = total == 0 ? 0.0 : entered / total;
+    final lots = report['by_lot'] is List
+        ? List<Map<String, dynamic>>.from((report['by_lot'] as List).map((x) => Map<String, dynamic>.from(x as Map)))
+        : <Map<String, dynamic>>[];
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Relatório de entradas'),
+        actions: [IconButton(onPressed: loading ? null : _load, icon: const Icon(Icons.refresh_rounded))],
+      ),
+      body: loading
+          ? const Center(child: CircularProgressIndicator())
+          : error != null
+              ? Center(child: Padding(
+                  padding: const EdgeInsets.all(22),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    const Icon(Icons.error_outline_rounded, size: 42, color: Colors.orangeAccent),
+                    const SizedBox(height: 10),
+                    const Text('Não foi possível carregar o relatório.', textAlign: TextAlign.center),
+                    const SizedBox(height: 8),
+                    Text(error!, textAlign: TextAlign.center, style: const TextStyle(color: muted, fontSize: 11)),
+                    const SizedBox(height: 12),
+                    FilledButton(onPressed: _load, child: const Text('Tentar novamente')),
+                  ]),
+                ))
+              : ListView(padding: const EdgeInsets.all(18), children: [
+                  Text(widget.eventTitle, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 5),
+                  const Text('ACOMPANHAMENTO DO CHECK-IN', style: TextStyle(color: muted, fontSize: 10, letterSpacing: 1.4)),
+                  const SizedBox(height: 16),
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(colors: [Color(0xFF153D83), Color(0xFF1765C9)]),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                        const Text('Entradas realizadas', style: TextStyle(color: Colors.white70)),
+                        Text('${(percent * 100).toStringAsFixed(1).replaceAll('.', ',')}%',
+                          style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w900)),
+                      ]),
+                      const SizedBox(height: 12),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(20),
+                        child: LinearProgressIndicator(
+                          value: percent.clamp(0.0, 1.0),
+                          minHeight: 10,
+                          backgroundColor: Colors.white24,
+                          valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text('$entered de $total ingressos emitidos', style: const TextStyle(color: Colors.white70, fontSize: 11)),
+                    ]),
+                  ),
+                  const SizedBox(height: 12),
+                  _metric('Ingressos válidos ainda não utilizados', remaining, Icons.confirmation_number_outlined, const Color(0xFF78B4FF)),
+                  const SizedBox(height: 9),
+                  _metric('Entradas confirmadas', entered, Icons.how_to_reg_rounded, const Color(0xFF55D6A0)),
+                  const SizedBox(height: 9),
+                  _metric('Cancelados', _number('cancelled'), Icons.cancel_outlined, const Color(0xFFFF8585)),
+                  const SizedBox(height: 9),
+                  _metric('Reembolsados', _number('refunded'), Icons.currency_exchange_rounded, const Color(0xFFFFC66D)),
+                  const SizedBox(height: 20),
+                  const Text('DESEMPENHO POR LOTE', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 1.2, color: Color(0xFF80B7FF))),
+                  const SizedBox(height: 9),
+                  if (lots.isEmpty)
+                    const Text('Ainda não há ingressos emitidos para este evento.', style: TextStyle(color: muted))
+                  else
+                    ...lots.map((lot) => Container(
+                      margin: const EdgeInsets.only(bottom: 9),
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(14)),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text((lot['name'] ?? 'Lote').toString(), style: const TextStyle(fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 7),
+                        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                          Text('${lot['checked_in'] ?? 0} entradas', style: const TextStyle(color: Color(0xFF55D6A0), fontSize: 12)),
+                          Text('${lot['valid'] ?? 0} pendentes · ${lot['total'] ?? 0} emitidos', style: const TextStyle(color: muted, fontSize: 11)),
+                        ]),
+                      ]),
+                    )),
+                ]),
+    );
+  }
+}
+
 class OrganizerEventsPage extends StatefulWidget {
   final String organizerId;
   const OrganizerEventsPage({super.key, required this.organizerId});
@@ -1356,6 +1500,17 @@ class _OrganizerEventsPageState extends State<OrganizerEventsPage> {
                 )),
                 icon: const Icon(Icons.confirmation_number_outlined),
                 label: const Text('Gerenciar lotes e ingressos'),
+              )),
+              const SizedBox(height: 6),
+              SizedBox(width: double.infinity, child: OutlinedButton.icon(
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => OrganizerCheckInReportPage(
+                    eventId: event['id'].toString(),
+                    eventTitle: (event['title'] ?? 'Evento').toString(),
+                  ),
+                )),
+                icon: const Icon(Icons.analytics_outlined),
+                label: const Text('Relatório de entradas'),
               )),
             ]));
         }),
