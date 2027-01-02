@@ -117,11 +117,13 @@ begin
 
   v_code := upper(trim(p_coupon_code));
 
-  select min(tt.event_id)
+  select tt.event_id
     into v_event_id
   from public.order_items oi
   join public.ticket_types tt on tt.id = oi.ticket_type_id
-  where oi.order_id = v_order_id;
+  where oi.order_id = v_order_id
+  order by tt.event_id
+  limit 1;
 
   if v_event_id is null or exists (
     select 1
