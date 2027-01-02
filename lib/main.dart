@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -1420,7 +1421,7 @@ class _OrganizerEditEventPageState extends State<OrganizerEditEventPage> {
     final currentImage = selectedImage;
     return Scaffold(appBar: AppBar(title: const Text('Editar evento'), backgroundColor: ink),
       body: Form(key: formKey, child: ListView(padding: const EdgeInsets.all(18), children: [
-        if (currentImage != null) ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.network(currentImage.path, height: 180, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox(height: 100, child: Center(child: Icon(Icons.image_outlined)))))
+        if (currentImage != null) ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.file(File(currentImage.path), height: 180, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox(height: 100, child: Center(child: Icon(Icons.image_outlined)))))
         else if (imageUrl.text.startsWith('https://')) ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.network(imageUrl.text, height: 180, width: double.infinity, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox(height: 100, child: Center(child: Icon(Icons.broken_image_outlined)))))
         else Container(height: 120, decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(14)), child: const Icon(Icons.image_outlined, size: 36, color: muted)),
         const SizedBox(height: 10), OutlinedButton.icon(onPressed: saving ? null : _pickImage, icon: const Icon(Icons.photo_library_outlined), label: const Text('Escolher foto da galeria')),
