@@ -38,6 +38,10 @@ Deno.serve(async (req) => {
 
     const body = await req.json();
     const items = body.items;
+    const couponCode = body.coupon_code == null ? null : String(body.coupon_code).trim().toUpperCase();
+    if (couponCode != null && (couponCode.length < 3 || couponCode.length > 32 || !/^[A-Z0-9_-]+$/.test(couponCode))) {
+      return reply({ error: "Código de cupom inválido." }, 400);
+    }
     if (!Array.isArray(items) || items.length < 1 || items.length > 10) {
       return reply({ error: "Carrinho inválido." }, 400);
     }
@@ -54,7 +58,7 @@ Deno.serve(async (req) => {
     }
 
     const admin = createClient(url, service);
-    const { data: order, error: reserveError } = await admin.rpc("bilevo_reserve_order", {
+    const { data: order, error: reserveError } = await admin.rpc("bilevo_reserve_order_with_coupon", {
       p_customer_id: userData.user.id,
       p_items: normalized,
       p_idempotency_key: crypto.randomUUID(),
