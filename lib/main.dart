@@ -55,6 +55,7 @@ class BilevoApp extends StatelessWidget {
 class EventItem {
   const EventItem({
     this.id,
+    this.imageUrl,
     this.isBilevo = false,
     required this.title,
     required this.category,
@@ -71,6 +72,7 @@ class EventItem {
   });
 
   final String? id;
+  final String? imageUrl;
   final bool isBilevo;
   final String title;
   final String category;
@@ -167,7 +169,7 @@ class _MainShellState extends State<MainShell> {
       }).toList();
       final ownRows = await Supabase.instance.client
           .from('events')
-          .select('id, title, description, category, venue_name, city, state_code, starts_at, terms_url, authorization_reference')
+          .select('id, title, description, category, image_url, venue_name, city, state_code, starts_at, terms_url, authorization_reference')
           .eq('status', 'published')
           .order('starts_at');
       for (final row in ownRows) {
@@ -177,6 +179,7 @@ class _MainShellState extends State<MainShell> {
         final dateLabel = '${starts.day.toString().padLeft(2, '0')}/${starts.month.toString().padLeft(2, '0')}/${starts.year} · ${starts.hour.toString().padLeft(2, '0')}:${starts.minute.toString().padLeft(2, '0')}';
         loaded.add(EventItem(
           id: row['id'].toString(),
+          imageUrl: (row['image_url'] ?? '').toString(),
           isBilevo: true,
           title: (row['title'] ?? 'Evento').toString(),
           category: (row['category'] ?? 'EVENTO').toString().toUpperCase(),
@@ -443,6 +446,17 @@ class FeaturedEventCard extends StatelessWidget {
         ),
         child: Stack(
           children: [
+            if (event.imageUrl != null && event.imageUrl!.startsWith('https://'))
+              Positioned.fill(child: ClipRRect(
+                borderRadius: BorderRadius.circular(22),
+                child: Image.network(event.imageUrl!, fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+              )),
+            Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(22),
+              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+                colors: [Colors.black.withValues(alpha: .22), Colors.black.withValues(alpha: .78)]),
+            ))),
             Positioned(right: -18, top: -26, child: Icon(event.icon, size: 190, color: Colors.white.withValues(alpha: .09))),
             Positioned(left: 18, top: 18, child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -507,11 +521,12 @@ class EventListCard extends StatelessWidget {
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(17), border: Border.all(color: Colors.white.withValues(alpha: .05))),
         child: Row(children: [
-          Container(
-            width: 82,
-            height: 88,
-            decoration: BoxDecoration(gradient: LinearGradient(colors: event.colors), borderRadius: BorderRadius.circular(12)),
-            child: Icon(event.icon, color: Colors.white.withValues(alpha: .9), size: 35),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: SizedBox(width: 82, height: 88, child: (event.imageUrl != null && event.imageUrl!.startsWith('https://'))
+              ? Image.network(event.imageUrl!, fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => Container(decoration: BoxDecoration(gradient: LinearGradient(colors: event.colors)), child: const Icon(Icons.event_rounded, color: Colors.white, size: 32)))
+              : Container(decoration: BoxDecoration(gradient: LinearGradient(colors: event.colors)), child: Icon(event.icon, color: Colors.white.withValues(alpha: .9), size: 35))),
           ),
           const SizedBox(width: 12),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -2560,6 +2575,12 @@ class _EventDetailsPageState extends State<EventDetailsPage> {
     flexibleSpace:FlexibleSpaceBar(background:Container(
      decoration:BoxDecoration(gradient:LinearGradient(colors:event.colors,begin:Alignment.topLeft,end:Alignment.bottomRight)),
      child:Stack(children:[
+      if(event.imageUrl!=null&&event.imageUrl!.startsWith('https://'))
+       Positioned.fill(child:Image.network(event.imageUrl!,fit:BoxFit.cover,
+        errorBuilder:(_,__,___)=>const SizedBox.shrink())),
+      Positioned.fill(child:DecoratedBox(decoration:BoxDecoration(gradient:LinearGradient(
+       begin:Alignment.topCenter,end:Alignment.bottomCenter,
+       colors:[Colors.black.withValues(alpha:.24),Colors.black.withValues(alpha:.78)])))),
       Positioned(right:-20,top:30,child:Icon(event.icon,size:230,color:Colors.white.withValues(alpha:.1))),
       Positioned(left:22,bottom:28,right:20,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
        Text(event.category,style:const TextStyle(letterSpacing:2,fontWeight:FontWeight.bold,fontSize:11)),
@@ -2616,7 +2637,7 @@ class _FavoriteEventsPageState extends State<FavoriteEventsPage> {
    final user = client.auth.currentUser;
    if (user == null) throw Exception('Entre na sua conta para consultar favoritos.');
    final rows = await client.from('event_favorites')
-    .select('id,event_id,source_url,event_title,city,category,date_label,events(id,title,description,category,venue_name,city,state_code,starts_at,terms_url,authorization_reference)')
+    .select('id,event_id,source_url,event_title,city,category,date_label,events(id,title,description,category,image_url,venue_name,city,state_code,starts_at,terms_url,authorization_reference)')
     .eq('user_id',user.id).order('created_at',ascending:false);
    if (!mounted || client.auth.currentUser?.id != user.id) return;
    setState(() { favorites=List<Map<String,dynamic>>.from(rows); loading=false; });
@@ -2648,6 +2669,7 @@ class _FavoriteEventsPageState extends State<FavoriteEventsPage> {
   }
   return EventItem(
    id:isBilevo?event['id'].toString():null,
+   imageUrl:isBilevo?(event['image_url']??'').toString():null,
    isBilevo:isBilevo,
    title:(isBilevo?event['title']:favorite['event_title']??'Evento').toString(),
    category:(isBilevo?event['category']:favorite['category']??'EVENTO').toString(),
