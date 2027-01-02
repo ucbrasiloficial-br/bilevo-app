@@ -62,6 +62,7 @@ Deno.serve(async (req) => {
       p_customer_id: userData.user.id,
       p_items: normalized,
       p_idempotency_key: crypto.randomUUID(),
+      p_coupon_code: couponCode,
     });
     if (reserveError || !order?.order_id) {
       console.error("Falha ao reservar pedido BILEVO", reserveError);
