@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'ticketing.dart';
 import 'check_in_scanner.dart';
+import 'coupons.dart';
 
 bool supabaseConfigured = false;
 
@@ -1235,6 +1236,15 @@ class _OrganizerCenterPageState extends State<OrganizerCenterPage> {
               )),
               icon: const Icon(Icons.insights_rounded),
               label: const Text('Abrir painel financeiro'),
+              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+            ),
+            const SizedBox(height: 9),
+            OutlinedButton.icon(
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => OrganizerCouponsPage(organizerId: organizer!['id'].toString()),
+              )),
+              icon: const Icon(Icons.local_offer_outlined),
+              label: const Text('Gerenciar cupons promocionais'),
               style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
             ),
             const SizedBox(height: 16),
