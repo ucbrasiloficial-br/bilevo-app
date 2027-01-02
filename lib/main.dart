@@ -781,7 +781,7 @@ class _SupportCenterPageState extends State<SupportCenterPage> {
           .eq('user_id', current.id).order('created_at', ascending: false).limit(50);
       if (mounted) setState(() { requests = List<Map<String, dynamic>>.from(rows); loading = false; error = null; });
     } catch (e) {
-      if (mounted) setState(() { loading = false; error = 'Não foi possível carregar suas solicitações. \${e.toString()}'; });
+      if (mounted) setState(() { loading = false; error = 'Não foi possível carregar suas solicitações. ${e.toString()}'; });
     }
   }
 
@@ -807,7 +807,7 @@ class _SupportCenterPageState extends State<SupportCenterPage> {
       await _loadRequests();
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Solicitação enviada. Você poderá acompanhar a resposta nesta tela.')));
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Não foi possível enviar: \${e.toString()}')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Não foi possível enviar: ${e.toString()}')));
     } finally {
       if (mounted) setState(() => sending = false);
     }
@@ -873,7 +873,7 @@ class _SupportCenterPageState extends State<SupportCenterPage> {
             final status = (item['status'] ?? 'open').toString();
             final reply = (item['admin_reply'] ?? '').toString().trim();
             final created = DateTime.tryParse((item['created_at'] ?? '').toString())?.toLocal();
-            final date = created == null ? '' : '\${created.day.toString().padLeft(2, '0')}/\${created.month.toString().padLeft(2, '0')}/\${created.year}';
+            final date = created == null ? '' : '${created.day.toString().padLeft(2, '0')}/${created.month.toString().padLeft(2, '0')}/${created.year}';
             return Container(
               margin: const EdgeInsets.only(bottom: 10),
               padding: const EdgeInsets.all(14),
@@ -884,7 +884,7 @@ class _SupportCenterPageState extends State<SupportCenterPage> {
                   Container(padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5), decoration: BoxDecoration(color: electric.withValues(alpha: .15), borderRadius: BorderRadius.circular(20)), child: Text(_statusLabel(status), style: const TextStyle(color: Color(0xFF8DBDFF), fontSize: 10, fontWeight: FontWeight.bold))),
                 ]),
                 const SizedBox(height: 6),
-                Text('\${item['category'] ?? 'Outro'} • $date', style: const TextStyle(color: muted, fontSize: 11)),
+                Text('${item['category'] ?? 'Outro'} • $date', style: const TextStyle(color: muted, fontSize: 11)),
                 const SizedBox(height: 8),
                 Text((item['message'] ?? '').toString(), style: const TextStyle(fontSize: 12, height: 1.4)),
                 if (reply.isNotEmpty) ...[
