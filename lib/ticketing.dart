@@ -87,7 +87,12 @@ class _TicketingPageState extends State<TicketingPage>{
     orderId:d['order_id'].toString(),qrCodeBase64:d['qr_code_base64'].toString(),
     copyPaste:d['qr_code'].toString(),amountCents:int.tryParse(d['amount_cents'].toString())??0,
    ));
-  }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Erro no pagamento: $e')));}
+  }catch(e){
+   // Keep technical backend details out of the customer-facing checkout.
+   debugPrint('BILEVO checkout error: $e');
+   if(mounted)ScaffoldMessenger.of(context).showSnackBar(
+    const SnackBar(content:Text('Não foi possível iniciar o pagamento. Confira o cupom ou tente novamente em instantes.')));
+  }
   finally{if(mounted)setState(()=>busy=false);}
  }
  @override Widget build(BuildContext context){
