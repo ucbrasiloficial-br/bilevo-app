@@ -66,6 +66,40 @@ class _TicketingPageState extends State<TicketingPage>{
   }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Falha ao salvar lote: $e')));}
   finally{if(mounted)setState(()=>busy=false);}
  }
+ Future<void> _editLot(Map<String,dynamic> lot)async{
+  final n=TextEditingController(text:(lot['name']??'').toString());
+  final p=TextEditingController(text:((int.tryParse(lot['price_cents'].toString())??0)/100).toStringAsFixed(2).replaceAll('.',','));
+  final f=TextEditingController(text:((int.tryParse(lot['service_fee_cents'].toString())??0)/100).toStringAsFixed(2).replaceAll('.',','));
+  final q=TextEditingController(text:lot['quantity_total'].toString());
+  final form=GlobalKey<FormState>();
+  final ok=await showModalBottomSheet<bool>(context:context,isScrollControlled:true,backgroundColor:_panel,builder:(ctx)=>Padding(
+   padding:EdgeInsets.fromLTRB(20,20,20,MediaQuery.of(ctx).viewInsets.bottom+20),
+   child:SingleChildScrollView(child:Form(key:form,child:Column(mainAxisSize:MainAxisSize.min,children:[
+    const Text('Editar lote',style:TextStyle(fontSize:20,fontWeight:FontWeight.bold)),
+    TextFormField(controller:n,decoration:const InputDecoration(labelText:'Nome do lote'),validator:(v)=>v==null||v.trim().isEmpty?'Informe o nome.':null),
+    if(lot['ticket_kind']!='free')...[
+     TextFormField(controller:p,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Preço em reais'),validator:(v)=>double.tryParse((v??'').replaceAll(',','.'))==null||double.parse((v??'0').replaceAll(',','.'))<0?'Preço inválido.':null),
+     TextFormField(controller:f,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Taxa em reais'),validator:(v)=>double.tryParse((v??'').replaceAll(',','.'))==null?'Taxa inválida.':null),
+    ],
+    TextFormField(controller:q,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Quantidade total'),validator:(v)=>int.tryParse(v??'')==null||int.parse(v!)<((int.tryParse(lot['quantity_sold'].toString())??0)+(int.tryParse(lot['quantity_reserved'].toString())??0))?'Não pode ficar abaixo dos vendidos e reservados.':null),
+    const SizedBox(height:14),SizedBox(width:double.infinity,child:FilledButton(onPressed:()=>form.currentState!.validate()?Navigator.pop(ctx,true):null,child:const Text('Salvar alterações'))),
+   ])))));
+  if(ok==true){
+   setState(()=>busy=true);
+   try{
+    final free=lot['ticket_kind']=='free';
+    await Supabase.instance.client.from('ticket_types').update({
+     'name':n.text.trim(),
+     'price_cents':free?0:(double.parse(p.text.replaceAll(',','.'))*100).round(),
+     'service_fee_cents':free?0:(double.parse(f.text.replaceAll(',','.'))*100).round(),
+     'quantity_total':int.parse(q.text),
+    }).eq('id',lot['id'].toString());
+    await _load();
+   }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Falha ao editar lote: $e')));}
+   finally{if(mounted)setState(()=>busy=false);}
+  }
+  n.dispose();p.dispose();f.dispose();q.dispose();
+ }
  Future<void> _toggle()async{
   setState(()=>busy=true);try{await Supabase.instance.client.rpc('bilevo_set_event_sales_enabled',params:{'p_event_id':widget.eventId,'p_enabled':!sales});setState(()=>sales=!sales);}
   catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Falha ao alterar vendas: $e')));}
@@ -107,6 +141,7 @@ class _TicketingPageState extends State<TicketingPage>{
      Text(lot['name'].toString(),style:const TextStyle(fontSize:16,fontWeight:FontWeight.bold)),
      Text(lot['ticket_kind']=='free'?'Gratuito':_money(lot['price_cents']),style:const TextStyle(color:Color(0xFF83B8FF),fontSize:18,fontWeight:FontWeight.bold)),
      Text('$remaining disponíveis · Taxa ${_money(lot['service_fee_cents'])}',style:const TextStyle(color:_muted,fontSize:11)),
+     if(owner)Align(alignment:Alignment.centerRight,child:TextButton.icon(onPressed:busy?null:()=>_editLot(lot),icon:const Icon(Icons.edit_outlined,size:16),label:const Text('Editar lote'))),
      if(!owner&&canBuy&&remaining>0)Row(mainAxisAlignment:MainAxisAlignment.end,children:[
       IconButton(onPressed:n>0?()=>setState(()=>selected[id]=n-1):null,icon:const Icon(Icons.remove_circle_outline)),Text('$n'),
       IconButton(onPressed:n<remaining&&n<int.parse(lot['max_per_order'].toString())?()=>setState(()=>selected[id]=n+1):null,icon:const Icon(Icons.add_circle_outline)),
