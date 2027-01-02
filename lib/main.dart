@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'ticketing.dart';
@@ -1239,22 +1240,17 @@ class _OrganizerCenterPageState extends State<OrganizerCenterPage> {
               style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
             ),
             const SizedBox(height: 9),
-            OutlinedButton.icon(
+            const Text('Gestão da organização', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 6),
+            const Text('Eventos, vendas, cupons e resultados ficam reunidos em um único painel.', style: TextStyle(color: muted, fontSize: 12)),
+            const SizedBox(height: 10),
+            FilledButton.icon(
               onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                builder: (_) => OrganizerFinancePage(organizerId: organizer!['id'].toString()),
+                builder: (_) => OrganizerEventsPage(organizerId: organizer!['id'].toString()),
               )),
-              icon: const Icon(Icons.insights_rounded),
-              label: const Text('Abrir painel financeiro'),
-              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-            ),
-            const SizedBox(height: 9),
-            OutlinedButton.icon(
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                builder: (_) => OrganizerCouponsPage(organizerId: organizer!['id'].toString()),
-              )),
-              icon: const Icon(Icons.local_offer_outlined),
-              label: const Text('Gerenciar cupons promocionais'),
-              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+              icon: const Icon(Icons.dashboard_customize_rounded),
+              label: const Text('Abrir painel de gestão'),
+              style: FilledButton.styleFrom(backgroundColor: electric, minimumSize: const Size.fromHeight(50)),
             ),
             const SizedBox(height: 16),
             const Text('Novo evento', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
@@ -1300,7 +1296,7 @@ class _OrganizerEventsPageState extends State<OrganizerEventsPage> {
     if (mounted) setState(() { loading = true; error = null; });
     try {
       final rows = await Supabase.instance.client.from('events')
-          .select('id,title,city,starts_at,status,ticket_sales_enabled')
+          .select('id,title,description,category,image_url,venue_name,address,city,state_code,starts_at,status,ticket_sales_enabled')
           .eq('organizer_id', widget.organizerId).order('starts_at');
       if (mounted) setState(() { events = List<Map<String, dynamic>>.from(rows); loading = false; });
     } catch (e) { if (mounted) setState(() { error = e.toString(); loading = false; }); }
@@ -1308,58 +1304,132 @@ class _OrganizerEventsPageState extends State<OrganizerEventsPage> {
   String _date(dynamic value) {
     final d = DateTime.tryParse((value ?? '').toString())?.toLocal();
     if (d == null) return 'Data não informada';
-    final day = d.day.toString().padLeft(2, '0');
-    final month = d.month.toString().padLeft(2, '0');
-    final hour = d.hour.toString().padLeft(2, '0');
-    final minute = d.minute.toString().padLeft(2, '0');
+    final day = d.day.toString().padLeft(2, '0'); final month = d.month.toString().padLeft(2, '0');
+    final hour = d.hour.toString().padLeft(2, '0'); final minute = d.minute.toString().padLeft(2, '0');
     return '$day/$month/${d.year} às $hour:$minute';
   }
   String _status(String value) {
-    switch (value) {
-      case 'published': return 'Publicado';
-      case 'pending_review': return 'Em análise';
-      case 'rejected': return 'Precisa de ajustes';
-      case 'draft': return 'Rascunho';
-      case 'cancelled': return 'Cancelado';
-      default: return value.isEmpty ? 'Status indisponível' : value;
-    }
+    switch (value) { case 'published': return 'Publicado'; case 'pending_review': return 'Em análise';
+      case 'rejected': return 'Precisa de ajustes'; case 'draft': return 'Rascunho'; case 'cancelled': return 'Cancelado';
+      default: return value.isEmpty ? 'Status indisponível' : value; }
   }
   Future<void> _toggleSales(Map<String, dynamic> event) async {
-    final id = event['id'].toString();
-    final enabled = event['ticket_sales_enabled'] != true;
+    final id = event['id'].toString(); final enabled = event['ticket_sales_enabled'] != true;
     try {
-      await Supabase.instance.client.from('events').update({'ticket_sales_enabled': enabled})
-          .eq('id', id).eq('organizer_id', widget.organizerId);
+      await Supabase.instance.client.from('events').update({'ticket_sales_enabled': enabled}).eq('id', id).eq('organizer_id', widget.organizerId);
       if (!mounted) return;
       setState(() { final i = events.indexWhere((e) => e['id'].toString() == id); if (i >= 0) events[i]['ticket_sales_enabled'] = enabled; });
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(enabled ? 'Vendas ativadas.' : 'Vendas pausadas.')));
     } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Não foi possível alterar as vendas: $e'))); }
   }
+  Future<void> _editEvent(Map<String, dynamic> event) async {
+    final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => OrganizerEditEventPage(organizerId: widget.organizerId, event: event)));
+    if (changed == true) _load();
+  }
   @override Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Meus eventos e vendas'), backgroundColor: ink, actions: [IconButton(onPressed: _load, icon: const Icon(Icons.refresh_rounded))]),
-      body: loading ? const Center(child: CircularProgressIndicator())
-        : error != null ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text('Não foi possível carregar seus eventos.\n$error', textAlign: TextAlign.center)))
-        : events.isEmpty ? const Center(child: Padding(padding: EdgeInsets.all(28), child: Text('Você ainda não enviou eventos. Cadastre um evento na Área do organizador.', textAlign: TextAlign.center)))
-        : RefreshIndicator(onRefresh: _load, child: ListView.separated(
-            padding: const EdgeInsets.all(16), itemCount: events.length, separatorBuilder: (_, __) => const SizedBox(height: 12),
-            itemBuilder: (context, index) {
-              final event = events[index]; final status = (event['status'] ?? '').toString();
-              final canControl = status == 'published'; final sales = event['ticket_sales_enabled'] == true;
-              return Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16), border: Border.all(color: Colors.white10)),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text((event['title'] ?? 'Evento sem título').toString(), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-                  const SizedBox(height: 8),
-                  Text('${event['city'] ?? 'Cidade não informada'} • ${_date(event['starts_at'])}', style: const TextStyle(color: muted, fontSize: 12)),
-                  const SizedBox(height: 10),
-                  Row(children: [
-                    Text(_status(status), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)), const Spacer(),
-                    if (canControl) Text(sales ? 'Vendas ativas' : 'Vendas pausadas', style: TextStyle(fontSize: 11, color: sales ? const Color(0xFF72D6A0) : const Color(0xFFFFC66D))),
-                  ]),
-                  if (canControl) ...[const SizedBox(height: 8), SizedBox(width: double.infinity, child: OutlinedButton.icon(onPressed: () => _toggleSales(event), icon: Icon(sales ? Icons.pause_circle_outline : Icons.play_circle_outline), label: Text(sales ? 'Pausar vendas' : 'Retomar vendas')))],
-                ]));
-            },
-          )),
+      appBar: AppBar(title: const Text('Painel de gestão'), backgroundColor: ink, actions: [IconButton(onPressed: _load, icon: const Icon(Icons.refresh_rounded))]),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xFF153D83), Color(0xFF1765C9)]), borderRadius: BorderRadius.circular(16)),
+          child: const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('CENTRAL DO ORGANIZADOR', style: TextStyle(color: Colors.white70, fontSize: 10, letterSpacing: 1.3)), SizedBox(height: 6), Text('Gerencie sua operação', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800)), Text('Seus eventos, vendas, cupons e desempenho em um só lugar.', style: TextStyle(color: Colors.white70, fontSize: 12))])),
+        const SizedBox(height: 12),
+        _managementAction(Icons.insights_rounded, 'Painel financeiro', 'Vendas, taxas e repasses', () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => OrganizerFinancePage(organizerId: widget.organizerId)))),
+        _managementAction(Icons.local_offer_outlined, 'Cupons promocionais', 'Criar e administrar descontos', () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => OrganizerCouponsPage(organizerId: widget.organizerId)))),
+        const SizedBox(height: 18),
+        const Text('MEUS EVENTOS', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 1.2, color: Color(0xFF80B7FF))),
+        const SizedBox(height: 8),
+        if (loading) const Padding(padding: EdgeInsets.all(28), child: Center(child: CircularProgressIndicator()))
+        else if (error != null) Text('Não foi possível carregar seus eventos.\n$error', textAlign: TextAlign.center)
+        else if (events.isEmpty) const Padding(padding: EdgeInsets.all(24), child: Text('Você ainda não enviou eventos. Use o formulário da Área do organizador para cadastrar o primeiro.', textAlign: TextAlign.center))
+        else ...events.map((event) {
+          final status = (event['status'] ?? '').toString(); final published = status == 'published'; final sales = event['ticket_sales_enabled'] == true;
+          final imageUrl = (event['image_url'] ?? '').toString();
+          return Container(margin: const EdgeInsets.only(bottom: 12), padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16), border: Border.all(color: Colors.white10)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (imageUrl.startsWith('https://')) ClipRRect(borderRadius: BorderRadius.circular(11), child: Image.network(imageUrl, height: 130, width: double.infinity, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox(height: 70, child: Center(child: Icon(Icons.broken_image_outlined)))))
+              else Container(height: 76, width: double.infinity, decoration: BoxDecoration(color: panel2, borderRadius: BorderRadius.circular(11)), child: const Icon(Icons.image_outlined, color: muted, size: 30)),
+              const SizedBox(height: 10),
+              Text((event['title'] ?? 'Evento sem título').toString(), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 5), Text('${event['city'] ?? 'Cidade não informada'} • ${_date(event['starts_at'])}', style: const TextStyle(color: muted, fontSize: 11)),
+              const SizedBox(height: 8), Row(children: [Text(_status(status), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)), const Spacer(), if (published) Text(sales ? 'Vendas ativas' : 'Vendas pausadas', style: TextStyle(fontSize: 11, color: sales ? const Color(0xFF72D6A0) : const Color(0xFFFFC66D)))]),
+              const SizedBox(height: 8),
+              Row(children: [Expanded(child: OutlinedButton.icon(onPressed: () => _editEvent(event), icon: const Icon(Icons.edit_outlined), label: const Text('Editar evento'))),
+                if (published) ...[const SizedBox(width: 8), Expanded(child: OutlinedButton.icon(onPressed: () => _toggleSales(event), icon: Icon(sales ? Icons.pause_circle_outline : Icons.play_circle_outline), label: Text(sales ? 'Pausar vendas' : 'Retomar vendas')))]
+              ]),
+            ]));
+        }),
+      ]),
+    );
+  }
+  Widget _managementAction(IconData icon, String title, String subtitle, VoidCallback onTap) => Card(color: panel, child: ListTile(leading: Icon(icon, color: const Color(0xFF80B7FF)), title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)), subtitle: Text(subtitle, style: const TextStyle(color: muted, fontSize: 11)), trailing: const Icon(Icons.chevron_right_rounded), onTap: onTap));
+}
+
+class OrganizerEditEventPage extends StatefulWidget {
+  final String organizerId; final Map<String, dynamic> event;
+  const OrganizerEditEventPage({super.key, required this.organizerId, required this.event});
+  @override State<OrganizerEditEventPage> createState() => _OrganizerEditEventPageState();
+}
+
+class _OrganizerEditEventPageState extends State<OrganizerEditEventPage> {
+  final formKey = GlobalKey<FormState>();
+  late final TextEditingController title, description, category, venue, address, city, stateCode, imageUrl;
+  late DateTime startsAt;
+  XFile? selectedImage; bool saving = false; bool uploading = false;
+  @override void initState() { super.initState(); final e = widget.event;
+    title = TextEditingController(text: (e['title'] ?? '').toString()); description = TextEditingController(text: (e['description'] ?? '').toString());
+    category = TextEditingController(text: (e['category'] ?? '').toString()); venue = TextEditingController(text: (e['venue_name'] ?? '').toString());
+    address = TextEditingController(text: (e['address'] ?? '').toString()); city = TextEditingController(text: (e['city'] ?? '').toString());
+    stateCode = TextEditingController(text: (e['state_code'] ?? '').toString()); imageUrl = TextEditingController(text: (e['image_url'] ?? '').toString());
+    startsAt = DateTime.tryParse((e['starts_at'] ?? '').toString())?.toLocal() ?? DateTime.now().add(const Duration(days: 7));
+  }
+  @override void dispose() { title.dispose(); description.dispose(); category.dispose(); venue.dispose(); address.dispose(); city.dispose(); stateCode.dispose(); imageUrl.dispose(); super.dispose(); }
+  Future<void> _pickImage() async {
+    try { final file = await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 86, maxWidth: 1800);
+      if (file != null && mounted) setState(() => selectedImage = file);
+    } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Não foi possível selecionar a imagem: $e'))); }
+  }
+  Future<void> _pickDate() async {
+    final now = DateTime.now(); final date = await showDatePicker(context: context, initialDate: startsAt.isBefore(now) ? now : startsAt, firstDate: DateTime(now.year, now.month, now.day), lastDate: DateTime(now.year + 5));
+    if (date == null || !mounted) return; final time = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(startsAt));
+    if (time != null) setState(() => startsAt = DateTime(date.year, date.month, date.day, time.hour, time.minute));
+  }
+  Future<void> _save() async {
+    if (!formKey.currentState!.validate()) return; setState(() { saving = true; uploading = selectedImage != null; });
+    try {
+      final client = Supabase.instance.client; var finalImageUrl = imageUrl.text.trim();
+      if (selectedImage != null) {
+        final file = selectedImage!; final bytes = await file.readAsBytes(); final ext = file.name.contains('.') ? file.name.split('.').last.toLowerCase() : 'jpg';
+        final mime = ext == 'png' ? 'image/png' : (ext == 'webp' ? 'image/webp' : 'image/jpeg');
+        final path = '${widget.event['id']}/cover_${DateTime.now().millisecondsSinceEpoch}.$ext';
+        await client.storage.from('event-covers').uploadBinary(path, bytes, fileOptions: FileOptions(contentType: mime, upsert: true));
+        finalImageUrl = client.storage.from('event-covers').getPublicUrl(path);
+      }
+      await client.from('events').update({
+        'title': title.text.trim(), 'description': description.text.trim(), 'category': category.text.trim(),
+        'venue_name': venue.text.trim(), 'address': address.text.trim().isEmpty ? null : address.text.trim(),
+        'city': city.text.trim(), 'state_code': stateCode.text.trim().toUpperCase(),
+        'starts_at': startsAt.toUtc().toIso8601String(), 'image_url': finalImageUrl.isEmpty ? null : finalImageUrl,
+      }).eq('id', widget.event['id'].toString()).eq('organizer_id', widget.organizerId);
+      if (!mounted) return; ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Dados do evento atualizados.'))); Navigator.pop(context, true);
+    } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Não foi possível salvar o evento: $e'))); }
+    finally { if (mounted) setState(() { saving = false; uploading = false; }); }
+  }
+  Widget _field(TextEditingController c, String label, {int lines = 1, bool required = false}) => Padding(padding: const EdgeInsets.only(bottom: 11), child: TextFormField(controller: c, maxLines: lines, validator: required ? (v) => v == null || v.trim().isEmpty ? 'Campo obrigatório' : null : null, decoration: InputDecoration(labelText: label, filled: true, fillColor: panel, border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))));
+  @override Widget build(BuildContext context) {
+    final currentImage = selectedImage;
+    return Scaffold(appBar: AppBar(title: const Text('Editar evento'), backgroundColor: ink),
+      body: Form(key: formKey, child: ListView(padding: const EdgeInsets.all(18), children: [
+        if (currentImage != null) ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.network(currentImage.path, height: 180, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox(height: 100, child: Center(child: Icon(Icons.image_outlined)))))
+        else if (imageUrl.text.startsWith('https://')) ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.network(imageUrl.text, height: 180, width: double.infinity, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox(height: 100, child: Center(child: Icon(Icons.broken_image_outlined)))))
+        else Container(height: 120, decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(14)), child: const Icon(Icons.image_outlined, size: 36, color: muted)),
+        const SizedBox(height: 10), OutlinedButton.icon(onPressed: saving ? null : _pickImage, icon: const Icon(Icons.photo_library_outlined), label: const Text('Escolher foto da galeria')),
+        _field(title, 'Nome do evento', required: true), _field(description, 'Descrição', lines: 4), _field(category, 'Categoria', required: true),
+        _field(venue, 'Local / espaço', required: true), _field(address, 'Endereço'), _field(city, 'Cidade', required: true), _field(stateCode, 'UF', required: true),
+        OutlinedButton.icon(onPressed: saving ? null : _pickDate, icon: const Icon(Icons.calendar_month_rounded), label: Text('Data: ${startsAt.day.toString().padLeft(2, '0')}/${startsAt.month.toString().padLeft(2, '0')}/${startsAt.year} ${startsAt.hour.toString().padLeft(2, '0')}:${startsAt.minute.toString().padLeft(2, '0')}')),
+        _field(imageUrl, 'URL da imagem (opcional)'),
+        const SizedBox(height: 8), FilledButton.icon(onPressed: saving ? null : _save, icon: const Icon(Icons.save_rounded), label: Text(saving ? (uploading ? 'Enviando foto...' : 'Salvando...') : 'Salvar alterações'), style: FilledButton.styleFrom(backgroundColor: electric, minimumSize: const Size.fromHeight(50))),
+      ])),
     );
   }
 }
