@@ -1232,6 +1232,15 @@ class _OrganizerCenterPageState extends State<OrganizerCenterPage> {
           ] else ...[
             OutlinedButton.icon(
               onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => OrganizerEventsPage(organizerId: organizer!['id'].toString()),
+              )),
+              icon: const Icon(Icons.event_note_rounded),
+              label: const Text('Meus eventos e vendas'),
+              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+            ),
+            const SizedBox(height: 9),
+            OutlinedButton.icon(
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => OrganizerFinancePage(organizerId: organizer!['id'].toString()),
               )),
               icon: const Icon(Icons.insights_rounded),
@@ -1276,6 +1285,84 @@ class _OrganizerCenterPageState extends State<OrganizerCenterPage> {
   }
 }
 
+class OrganizerEventsPage extends StatefulWidget {
+  final String organizerId;
+  const OrganizerEventsPage({super.key, required this.organizerId});
+  @override State<OrganizerEventsPage> createState() => _OrganizerEventsPageState();
+}
+
+class _OrganizerEventsPageState extends State<OrganizerEventsPage> {
+  bool loading = true;
+  String? error;
+  List<Map<String, dynamic>> events = [];
+  @override void initState() { super.initState(); _load(); }
+  Future<void> _load() async {
+    if (mounted) setState(() { loading = true; error = null; });
+    try {
+      final rows = await Supabase.instance.client.from('events')
+          .select('id,title,city,starts_at,status,ticket_sales_enabled')
+          .eq('organizer_id', widget.organizerId).order('starts_at');
+      if (mounted) setState(() { events = List<Map<String, dynamic>>.from(rows); loading = false; });
+    } catch (e) { if (mounted) setState(() { error = e.toString(); loading = false; }); }
+  }
+  String _date(dynamic value) {
+    final d = DateTime.tryParse((value ?? '').toString())?.toLocal();
+    if (d == null) return 'Data não informada';
+    final day = d.day.toString().padLeft(2, '0');
+    final month = d.month.toString().padLeft(2, '0');
+    final hour = d.hour.toString().padLeft(2, '0');
+    final minute = d.minute.toString().padLeft(2, '0');
+    return '$day/$month/${d.year} às $hour:$minute';
+  }
+  String _status(String value) {
+    switch (value) {
+      case 'published': return 'Publicado';
+      case 'pending_review': return 'Em análise';
+      case 'rejected': return 'Precisa de ajustes';
+      case 'draft': return 'Rascunho';
+      case 'cancelled': return 'Cancelado';
+      default: return value.isEmpty ? 'Status indisponível' : value;
+    }
+  }
+  Future<void> _toggleSales(Map<String, dynamic> event) async {
+    final id = event['id'].toString();
+    final enabled = event['ticket_sales_enabled'] != true;
+    try {
+      await Supabase.instance.client.from('events').update({'ticket_sales_enabled': enabled})
+          .eq('id', id).eq('organizer_id', widget.organizerId);
+      if (!mounted) return;
+      setState(() { final i = events.indexWhere((e) => e['id'].toString() == id); if (i >= 0) events[i]['ticket_sales_enabled'] = enabled; });
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(enabled ? 'Vendas ativadas.' : 'Vendas pausadas.')));
+    } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Não foi possível alterar as vendas: $e'))); }
+  }
+  @override Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Meus eventos e vendas'), backgroundColor: ink, actions: [IconButton(onPressed: _load, icon: const Icon(Icons.refresh_rounded))]),
+      body: loading ? const Center(child: CircularProgressIndicator())
+        : error != null ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text('Não foi possível carregar seus eventos.\n$error', textAlign: TextAlign.center)))
+        : events.isEmpty ? const Center(child: Padding(padding: EdgeInsets.all(28), child: Text('Você ainda não enviou eventos. Cadastre um evento na Área do organizador.', textAlign: TextAlign.center)))
+        : RefreshIndicator(onRefresh: _load, child: ListView.separated(
+            padding: const EdgeInsets.all(16), itemCount: events.length, separatorBuilder: (_, __) => const SizedBox(height: 12),
+            itemBuilder: (context, index) {
+              final event = events[index]; final status = (event['status'] ?? '').toString();
+              final canControl = status == 'published'; final sales = event['ticket_sales_enabled'] == true;
+              return Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16), border: Border.all(color: Colors.white10)),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text((event['title'] ?? 'Evento sem título').toString(), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 8),
+                  Text('${event['city'] ?? 'Cidade não informada'} • ${_date(event['starts_at'])}', style: const TextStyle(color: muted, fontSize: 12)),
+                  const SizedBox(height: 10),
+                  Row(children: [
+                    Text(_status(status), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)), const Spacer(),
+                    if (canControl) Text(sales ? 'Vendas ativas' : 'Vendas pausadas', style: TextStyle(fontSize: 11, color: sales ? const Color(0xFF72D6A0) : const Color(0xFFFFC66D))),
+                  ]),
+                  if (canControl) ...[const SizedBox(height: 8), SizedBox(width: double.infinity, child: OutlinedButton.icon(onPressed: () => _toggleSales(event), icon: Icon(sales ? Icons.pause_circle_outline : Icons.play_circle_outline), label: Text(sales ? 'Pausar vendas' : 'Retomar vendas')))],
+                ]));
+            },
+          )),
+    );
+  }
+}
 class ProfileOption extends StatelessWidget {
   final IconData icon;
   final String title;
