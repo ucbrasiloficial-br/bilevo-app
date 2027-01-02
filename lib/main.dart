@@ -1358,6 +1358,14 @@ class _OrganizerEventsPageState extends State<OrganizerEventsPage> {
               Row(children: [Expanded(child: OutlinedButton.icon(onPressed: () => _editEvent(event), icon: const Icon(Icons.edit_outlined), label: const Text('Editar evento'))),
                 if (published) ...[const SizedBox(width: 8), Expanded(child: OutlinedButton.icon(onPressed: () => _toggleSales(event), icon: Icon(sales ? Icons.pause_circle_outline : Icons.play_circle_outline), label: Text(sales ? 'Pausar vendas' : 'Retomar vendas')))]
               ]),
+              const SizedBox(height: 6),
+              SizedBox(width: double.infinity, child: OutlinedButton.icon(
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => TicketingPage(eventId: event['id'].toString(), eventTitle: (event['title'] ?? '').toString()),
+                )),
+                icon: const Icon(Icons.confirmation_number_outlined),
+                label: const Text('Gerenciar lotes e ingressos'),
+              )),
             ]));
         }),
       ]),
