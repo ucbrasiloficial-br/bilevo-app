@@ -902,6 +902,157 @@ class _SupportCenterPageState extends State<SupportCenterPage> {
   }
 }
 
+
+String _financeMoney(dynamic cents) {
+  final value = (int.tryParse((cents ?? 0).toString()) ?? 0) / 100;
+  final parts = value.toStringAsFixed(2).split('.');
+  return 'R\$ ${parts[0]},${parts[1]}';
+}
+
+class OrganizerFinancePage extends StatefulWidget {
+  const OrganizerFinancePage({required this.organizerId, super.key});
+  final String organizerId;
+  @override
+  State<OrganizerFinancePage> createState() => _OrganizerFinancePageState();
+}
+
+class _OrganizerFinancePageState extends State<OrganizerFinancePage> {
+  bool loading = true;
+  String? error;
+  Map<String, dynamic> data = {};
+
+  @override
+  void initState() { super.initState(); _load(); }
+
+  Future<void> _load() async {
+    if (mounted) setState(() { loading = true; error = null; });
+    try {
+      final result = await Supabase.instance.client.rpc(
+        'bilevo_organizer_financial_summary',
+        params: {'p_organizer_id': widget.organizerId},
+      );
+      if (!mounted) return;
+      setState(() { data = Map<String, dynamic>.from(result as Map); loading = false; });
+    } catch (e) {
+      if (mounted) setState(() { error = e.toString(); loading = false; });
+    }
+  }
+
+  Widget _metric(String title, String value, IconData icon, {String? subtitle}) {
+    return Container(
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white.withValues(alpha: .06))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [Icon(icon, color: const Color(0xFF83B8FF), size: 19), const SizedBox(width: 7),
+          Expanded(child: Text(title, style: const TextStyle(color: muted, fontSize: 11)))]),
+        const SizedBox(height: 10),
+        Text(value, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w800)),
+        if (subtitle != null) ...[const SizedBox(height: 4), Text(subtitle, style: const TextStyle(color: muted, fontSize: 10))],
+      ]),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final events = (data['events'] as List?)?.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList() ?? [];
+    final daily = (data['daily_sales'] as List?)?.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList() ?? [];
+    final maxDaily = daily.fold<int>(0, (m, e) {
+      final v = int.tryParse((e['amount_cents'] ?? 0).toString()) ?? 0;
+      return v > m ? v : m;
+    });
+    return Scaffold(
+      appBar: AppBar(title: const Text('Painel financeiro'), backgroundColor: ink),
+      body: loading ? const Center(child: CircularProgressIndicator())
+        : error != null ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Column(
+            mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.lock_outline_rounded, size: 42, color: muted),
+              const SizedBox(height: 12),
+              const Text('Não foi possível carregar os dados financeiros.', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 8),
+              Text(error!, textAlign: TextAlign.center, style: const TextStyle(color: muted, fontSize: 11)),
+              const SizedBox(height: 14),
+              FilledButton(onPressed: _load, child: const Text('Tentar novamente')),
+            ],
+          )))
+        : RefreshIndicator(onRefresh: _load, child: ListView(padding: const EdgeInsets.all(18), children: [
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xFF12366F), Color(0xFF1765C9)]), borderRadius: BorderRadius.circular(18)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Text('VISÃO GERAL', style: TextStyle(color: Colors.white70, fontSize: 10, letterSpacing: 1.4, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                Text(_financeMoney(data['ticket_sales_cents']), style: const TextStyle(fontSize: 29, fontWeight: FontWeight.w900, color: Colors.white)),
+                const Text('Vendas confirmadas de ingressos', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                const SizedBox(height: 8),
+                Text('${data['tickets_sold'] ?? 0} ingressos vendidos · ${data['paid_orders'] ?? 0} pedidos pagos',
+                  style: const TextStyle(color: Colors.white70, fontSize: 11)),
+              ]),
+            ),
+            const SizedBox(height: 14),
+            GridView.count(crossAxisCount: 2, shrinkWrap: true, physics: const NeverScrollableScrollPhysics(),
+              crossAxisSpacing: 10, mainAxisSpacing: 10, childAspectRatio: 1.65, children: [
+                _metric('Total pago pelos clientes', _financeMoney(data['paid_total_cents']), Icons.payments_outlined, subtitle: 'Inclui taxas do checkout'),
+                _metric('Taxas do checkout', _financeMoney(data['fees_cents']), Icons.receipt_long_outlined),
+                _metric('Pedidos pendentes', '${data['pending_orders'] ?? 0}', Icons.hourglass_bottom_rounded, subtitle: _financeMoney(data['pending_total_cents'])),
+                _metric('Repasses em aberto', _financeMoney(data['payout_pending_cents']), Icons.account_balance_wallet_outlined, subtitle: 'Registrados no sistema'),
+              ]),
+            const SizedBox(height: 22),
+            const Text('VENDAS · ÚLTIMOS 14 DIAS', style: TextStyle(fontSize: 11, letterSpacing: 1.3, fontWeight: FontWeight.bold, color: muted)),
+            const SizedBox(height: 12),
+            Container(padding: const EdgeInsets.all(15), decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16)),
+              child: daily.isEmpty ? const Text('Ainda não há vendas no período.', style: TextStyle(color: muted))
+                : Column(children: daily.map((entry) {
+                    final amount = int.tryParse((entry['amount_cents'] ?? 0).toString()) ?? 0;
+                    final day = DateTime.tryParse((entry['day'] ?? '').toString());
+                    final label = day == null ? '—' : '${day.day.toString().padLeft(2, '0')}/${day.month.toString().padLeft(2, '0')}';
+                    final ratio = maxDaily == 0 ? 0.0 : amount / maxDaily;
+                    return Padding(padding: const EdgeInsets.symmetric(vertical: 5), child: Row(children: [
+                      SizedBox(width: 42, child: Text(label, style: const TextStyle(color: muted, fontSize: 10))),
+                      Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(5),
+                        child: LinearProgressIndicator(value: ratio, minHeight: 8, backgroundColor: panel2, color: const Color(0xFF398BFF)))),
+                      const SizedBox(width: 9),
+                      SizedBox(width: 76, child: Text(_financeMoney(amount), textAlign: TextAlign.end, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600))),
+                    ]));
+                  }).toList())),
+            const SizedBox(height: 22),
+            const Text('DESEMPENHO POR EVENTO', style: TextStyle(fontSize: 11, letterSpacing: 1.3, fontWeight: FontWeight.bold, color: muted)),
+            const SizedBox(height: 10),
+            if (events.isEmpty) const Padding(padding: EdgeInsets.all(18), child: Text('Nenhum evento cadastrado para esta organização.', style: TextStyle(color: muted)))
+            else ...events.map((event) => Container(
+              margin: const EdgeInsets.only(bottom: 9), padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(14)),
+              child: Row(children: [
+                Container(width: 38, height: 38, decoration: BoxDecoration(color: electric.withValues(alpha: .15), borderRadius: BorderRadius.circular(11)),
+                  child: const Icon(Icons.confirmation_number_outlined, color: Color(0xFF83B8FF))),
+                const SizedBox(width: 11),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text((event['title'] ?? 'Evento').toString(), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  const SizedBox(height: 3),
+                  Text('${event['tickets_sold'] ?? 0} ingressos vendidos', style: const TextStyle(color: muted, fontSize: 10)),
+                ])),
+                Text(_financeMoney(event['ticket_sales_cents']), style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF83B8FF), fontSize: 12)),
+              ]),
+            )),
+            const SizedBox(height: 18),
+            Container(padding: const EdgeInsets.all(15), decoration: BoxDecoration(color: panel2, borderRadius: BorderRadius.circular(14)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Text('REPASSES REGISTRADOS', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, letterSpacing: 1)),
+                const SizedBox(height: 8),
+                Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                  const Text('Já pagos', style: TextStyle(color: muted, fontSize: 12)),
+                  Text(_financeMoney(data['payout_paid_cents']), style: const TextStyle(fontWeight: FontWeight.bold)),
+                ]),
+                const SizedBox(height: 5),
+                const Text('Os valores de repasse exibidos correspondem aos registros administrativos. O saldo disponível para saque não é calculado nesta tela.',
+                  style: TextStyle(color: muted, fontSize: 10, height: 1.4)),
+              ]),
+            ),
+          ])),
+    );
+  }
+}
+
 class OrganizerCenterPage extends StatefulWidget {
   const OrganizerCenterPage({super.key});
   @override
@@ -1078,6 +1229,15 @@ class _OrganizerCenterPageState extends State<OrganizerCenterPage> {
             const Text('Cadastro não aprovado. Entre em contato com o suporte para corrigir os dados.', style: TextStyle(color: muted)),
             OutlinedButton(onPressed: _loadOrganizer, child: const Text('Atualizar situação')),
           ] else ...[
+            OutlinedButton.icon(
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => OrganizerFinancePage(organizerId: organizer!['id'].toString()),
+              )),
+              icon: const Icon(Icons.insights_rounded),
+              label: const Text('Abrir painel financeiro'),
+              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+            ),
+            const SizedBox(height: 16),
             const Text('Novo evento', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
             const SizedBox(height: 6),
             const Text('Os dados serão enviados como rascunho para revisão. Não há venda de ingressos ou cobrança nesta etapa.', style: TextStyle(color: muted, fontSize: 11)),
